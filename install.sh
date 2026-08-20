@@ -19,8 +19,8 @@ set -euo pipefail
 
 readonly NVIM_MIN_MAJOR=0
 # 0.12, not 0.11: nvim-treesitter's main branch calls vim.list.unique(), which
-# does not exist before 0.12, and parser installation fails without it. No
-# distro packages 0.12 yet, so this normally means the upstream tarball.
+# does not exist before 0.12, and parser installation fails without it. A distro
+# package is used when it is new enough; otherwise the upstream tarball is staged.
 readonly NVIM_MIN_MINOR=12
 readonly NERD_FONT="JetBrainsMono"
 
@@ -48,7 +48,7 @@ SKIP_OPTIONAL=false
 SKIP_SYNC=false
 
 OS=""          # macos | linux
-DISTRO=""      # debian | fedora | macos
+DISTRO=""      # debian | fedora | rhel | macos
 PKG=""         # brew | apt | dnf
 ARCH=""        # x86_64 | arm64
 SUDO=""
@@ -105,6 +105,31 @@ is_config_repo() {
   [[ -f "$1/init.lua" && -d "$1/lua/config" && -d "$1/lua/plugins" ]]
 }
 
+normalize_repo_url() {
+  local url="${1%.git}"
+  url="${url%/}"
+
+  case "$url" in
+    git@*:* )
+      url="${url#git@}"
+      url="${url/:/\/}"
+      ;;
+    ssh://git@*) url="${url#ssh://git@}" ;;
+    https://*)   url="${url#https://}" ;;
+    http://*)    url="${url#http://}" ;;
+  esac
+
+  printf '%s\n' "$url"
+}
+
+is_expected_config_repo() {
+  local dir="$1" remote
+  is_config_repo "$dir" || return 1
+  [[ -e "$dir/.git" ]] || return 1
+  remote="$(git -C "$dir" remote get-url origin 2>/dev/null)" || return 1
+  [[ "$(normalize_repo_url "$remote")" == "$(normalize_repo_url "$REPO_URL")" ]]
+}
+
 usage() {
   cat <<'EOF'
 Installer for this Neovim configuration.
@@ -127,7 +152,7 @@ Supported platforms:
 
 Tools installed from upstream rather than the system package manager, because
 distro versions are frequently too old or absent:
-  neovim   when the packaged version is older than 0.12 (no distro packages it yet)
+  neovim   when the packaged version is older than 0.12
   lazygit  when not packaged (absent from Debian bookworm)
   gh       when not packaged (absent from Debian bookworm)
   uv       always, via the official Astral installer
@@ -169,11 +194,18 @@ detect_platform() {
     [[ -r /etc/os-release ]] || die "Cannot read /etc/os-release; unsupported Linux distribution."
     # shellcheck disable=SC1091
     . /etc/os-release
-    local ids="${ID:-} ${ID_LIKE:-}"
-    case " $ids " in
-      *" debian "*|*" ubuntu "*) DISTRO="debian"; PKG="apt" ;;
-      *" fedora "*|*" rhel "*)   DISTRO="fedora"; PKG="dnf" ;;
-      *) die "Unsupported Linux distribution: ${PRETTY_NAME:-${ID:-unknown}}. Supported: Debian/Ubuntu, Fedora/RHEL." ;;
+    case "${ID:-}" in
+      debian|ubuntu)               DISTRO="debian"; PKG="apt" ;;
+      fedora)                      DISTRO="fedora"; PKG="dnf" ;;
+      rhel|rocky|almalinux|centos) DISTRO="rhel"; PKG="dnf" ;;
+      *)
+        case " ${ID_LIKE:-} " in
+          *" debian "*|*" ubuntu "*) DISTRO="debian"; PKG="apt" ;;
+          *" rhel "*|*" centos "*)   DISTRO="rhel"; PKG="dnf" ;;
+          *" fedora "*)               DISTRO="fedora"; PKG="dnf" ;;
+          *) die "Unsupported Linux distribution: ${PRETTY_NAME:-${ID:-unknown}}. Supported: Debian/Ubuntu, Fedora/RHEL." ;;
+        esac
+        ;;
     esac
   fi
 
@@ -293,7 +325,7 @@ github_latest_tag() {
 # ------------------------------------------------------- install: neovim ----
 
 install_neovim_from_tarball() {
-  local tag asset url tmp
+  local tag asset url tmp stage backup version had_old=false
   tag="$(github_latest_tag neovim/neovim)"
   [[ -n "$tag" ]] || die "Could not determine the latest Neovim release."
 
@@ -302,11 +334,35 @@ install_neovim_from_tarball() {
 
   info "Installing Neovim ${tag} from ${asset} into /opt/nvim"
   tmp="$(mktemp -d)"
+  stage="/opt/nvim.new.$$"
+  backup="/opt/nvim.old.$$"
   fetch "$url" "$tmp/nvim.tar.gz"
-  run $SUDO rm -rf /opt/nvim
-  run $SUDO mkdir -p /opt/nvim
-  run $SUDO tar -xzf "$tmp/nvim.tar.gz" -C /opt/nvim --strip-components=1
-  run $SUDO ln -sf /opt/nvim/bin/nvim /usr/local/bin/nvim
+  run $SUDO rm -rf "$stage" "$backup"
+  run $SUDO mkdir -p "$stage"
+  run $SUDO tar -xzf "$tmp/nvim.tar.gz" -C "$stage" --strip-components=1
+
+  if $DRY_RUN; then
+    printf '  %s$ validate %s/bin/nvim is version 0.%s+%s\n' "$C_DIM" "$stage" "$NVIM_MIN_MINOR" "$C_RESET"
+  else
+    version="$($SUDO "$stage/bin/nvim" --version 2>/dev/null | head -1 | sed -E 's/^NVIM v?//')" ||
+      die "The staged Neovim archive does not contain a working binary."
+    nvim_version_ok "$version" || die "The staged Neovim version $version is older than required."
+  fi
+
+  if [[ -e /opt/nvim ]]; then
+    had_old=true
+    run $SUDO mv /opt/nvim "$backup"
+  fi
+  if ! run $SUDO mv "$stage" /opt/nvim; then
+    $had_old && run $SUDO mv "$backup" /opt/nvim
+    die "Could not activate the staged Neovim installation."
+  fi
+  if ! run $SUDO ln -sf /opt/nvim/bin/nvim /usr/local/bin/nvim; then
+    run $SUDO rm -rf /opt/nvim
+    $had_old && run $SUDO mv "$backup" /opt/nvim
+    die "Could not link the staged Neovim installation."
+  fi
+  $had_old && run $SUDO rm -rf "$backup"
   rm -rf "$tmp"
   INSTALLED+=("neovim ${tag} (upstream tarball)")
 }
@@ -333,7 +389,7 @@ ensure_neovim() {
       pkg_install neovim
       INSTALLED+=("neovim")
       ;;
-    debian|fedora)
+    debian|fedora|rhel)
       # Try the distro package first, but only keep it if it is new enough.
       if pkg_available neovim; then
         pkg_install neovim || true
@@ -352,7 +408,38 @@ ensure_neovim() {
 
 # --------------------------------------------------------- install: base ----
 
+ensure_rhel_repositories() {
+  [[ "$DISTRO" == "rhel" ]] || return 0
+
+  local version="${VERSION_ID:-}" major
+  major="${version%%.*}"
+  [[ "$major" =~ ^(8|9|10)$ ]] || die "EPEL setup is unsupported for RHEL ${VERSION_ID:-unknown}."
+
+  if $CHECK_ONLY; then
+    warn "EPEL is required for ripgrep and fd-find on RHEL $major"
+    return 0
+  fi
+
+  info "Enabling CodeReady Builder for RHEL $major"
+  if [[ "${ID:-}" == "rhel" ]]; then
+    have subscription-manager || die "subscription-manager is required to enable CodeReady Builder on RHEL."
+    run $SUDO subscription-manager repos \
+      --enable "codeready-builder-for-rhel-${major}-$(uname -m)-rpms"
+  else
+    dnf config-manager --help >/dev/null 2>&1 || run $SUDO dnf install -y dnf-plugins-core
+    run $SUDO dnf config-manager --set-enabled crb ||
+      run $SUDO dnf config-manager --set-enabled powertools
+  fi
+
+  rpm -q epel-release >/dev/null 2>&1 && return 0
+  info "Enabling EPEL for RHEL $major"
+  run $SUDO dnf install -y \
+    "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${major}.noarch.rpm"
+}
+
 ensure_base_packages() {
+  ensure_rhel_repositories
+
   local -a want=()
   # Entries are "binary:package". The binary is what we probe for; the package
   # is what we install. They differ often enough (rg/ripgrep, cc/gcc,
@@ -400,7 +487,7 @@ ensure_base_packages() {
       have fdfind || have fd || spec+=(fd:fd-find)
       $SKIP_FONT || spec+=(fc-cache:fontconfig)
       ;;
-    fedora)
+    fedora|rhel)
       spec=(
         git:git
         curl:curl
@@ -795,10 +882,19 @@ ensure_git_for_bootstrap() {
 
 # Put the configuration at CONFIG_DIR, cloning it when we were piped from curl.
 bootstrap_repo() {
-  if is_config_repo "$CONFIG_DIR"; then
+  if is_config_repo "$CONFIG_DIR" && ! have git; then
+    if $CHECK_ONLY; then
+      warn "git is unavailable, so the existing configuration remote could not be verified"
+      REPO_DIR="$CONFIG_DIR"
+      return 0
+    fi
+    ensure_git_for_bootstrap
+  fi
+
+  if is_expected_config_repo "$CONFIG_DIR"; then
     REPO_DIR="$CONFIG_DIR"
     ok "config already present at $CONFIG_DIR"
-    if [[ -d "$CONFIG_DIR/.git" ]] && ! $CHECK_ONLY; then
+    if ! $CHECK_ONLY; then
       info "Updating to the latest $REPO_BRANCH"
       run git -C "$CONFIG_DIR" pull --ff-only origin "$REPO_BRANCH" >/dev/null 2>&1 ||
         warn "Could not fast-forward $CONFIG_DIR; leaving your local state alone."
@@ -850,8 +946,7 @@ ensure_config_location() {
     backup="${CONFIG_DIR}.bak.$(date +%Y%m%d%H%M%S)"
     warn "$CONFIG_DIR already exists and is not this repository."
     confirm "Move it to $backup and link this repo there?" || {
-      warn "Left $CONFIG_DIR alone. Neovim will not use this configuration."
-      return 0
+      die "Left $CONFIG_DIR alone; stopping before Neovim can modify it."
     }
     run mv "$CONFIG_DIR" "$backup"
     INSTALLED+=("backed up previous config to $backup")
@@ -892,8 +987,13 @@ sync_neovim() {
   # `restore` installs the exact commits pinned in lazy-lock.json, which is
   # committed precisely so a fresh machine reproduces a known-good plugin set.
   # `sync` would update everything and rewrite the lockfile instead.
-  local lazy_cmd="+Lazy! restore"
-  [[ -f "$REPO_DIR/lazy-lock.json" ]] || lazy_cmd="+Lazy! install"
+  local lazy_cmd="+Lazy! restore" lazy_passes=2 lock_before=""
+  if [[ -f "$REPO_DIR/lazy-lock.json" ]]; then
+    lock_before="$(cksum < "$REPO_DIR/lazy-lock.json")"
+  else
+    lazy_cmd="+Lazy! install"
+    lazy_passes=1
+  fi
 
   info "Installing plugins and language servers (a few minutes on first run)"
   if $DRY_RUN; then
@@ -902,7 +1002,18 @@ sync_neovim() {
     return 0
   fi
 
-  nvim --headless "$lazy_cmd" +qa 2>&1 | grep -viE '^\s*$' || true
+  local lazy_out pass
+  for ((pass = 1; pass <= lazy_passes; pass++)); do
+    if ! lazy_out="$(nvim --headless "$lazy_cmd" +qa 2>&1)"; then
+      [[ -n "$lazy_out" ]] && printf '%s\n' "$lazy_out"
+      die "Lazy synchronization failed on pass $pass."
+    fi
+    [[ -n "$lazy_out" ]] && printf '%s\n' "$lazy_out" | grep -viE '^\s*$' || true
+  done
+
+  if [[ -n "$lock_before" && "$lock_before" != "$(cksum < "$REPO_DIR/lazy-lock.json")" ]]; then
+    die "Lazy synchronization changed $REPO_DIR/lazy-lock.json; refusing to record plugin drift."
+  fi
   ok "plugins installed"
 
   # Stop treesitter.lua kicking off its own asynchronous install in this same
@@ -913,8 +1024,8 @@ sync_neovim() {
   # get_installed() total, which also counts dependencies (`xml` pulls in `dtd`)
   # and so once read 26/26 on Fedora while `vimdoc` was missing.
   info "Installing treesitter parsers"
-  local parser_out
-  parser_out="$(nvim --headless -c 'lua
+  local parser_raw parser_out parser_markers
+  if ! parser_raw="$(nvim --headless -c 'lua
     local ok, res = pcall(function()
       -- Two passes on purpose. A single 26-parser batch silently drops one to
       -- three of them and still reports success upstream -- a different set
@@ -937,17 +1048,29 @@ sync_neovim() {
         detail = " (missing: " .. table.concat(missing, ", ") .. ")"
       end
       if err then
-        detail = detail .. " (" .. err .. ")"
+        print("parsers: FAILED " .. err .. detail)
+      else
+        print(("parsers: %d/%d installed%s"):format(installed, wanted, detail))
       end
-      print(("parsers: %d/%d installed%s"):format(installed, wanted, detail))
     end
-  ' +qa 2>&1 | grep -E '^parsers:' || true)"
-
-  if [[ -n "$parser_out" ]]; then
-    printf '%s\n' "$parser_out"
+  ' +qa 2>&1)"; then
+    [[ -n "$parser_raw" ]] && printf '%s\n' "$parser_raw"
+    die "Treesitter parser installation failed before reporting a result."
   fi
+
+  parser_out="$(printf '%s\n' "$parser_raw" | grep -E '^parsers:' || true)"
+  parser_markers="$(printf '%s\n' "$parser_out" | grep -c '^parsers:' || true)"
+
+  [[ "$parser_markers" == 1 ]] || die "Treesitter did not report exactly one parser result."
+  printf '%s\n' "$parser_out"
   if [[ "$parser_out" == *FAILED* || "$parser_out" == *"missing:"* ]]; then
-    WARNINGS+=("${parser_out#parsers: }")
+    die "Treesitter parser installation was incomplete: ${parser_out#parsers: }"
+  fi
+  if [[ "$parser_out" =~ ^parsers:\ ([0-9]+)/([0-9]+)\ installed$ ]]; then
+    [[ "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" ]] ||
+      die "Treesitter parser installation was incomplete: ${parser_out#parsers: }"
+  else
+    die "Treesitter returned an invalid result: $parser_out"
   fi
 
   # The LSP stack is lazy-loaded on BufReadPre so the dashboard stays fast,
@@ -955,73 +1078,94 @@ sync_neovim() {
   # nothing. Load it explicitly here, otherwise the first real edit silently
   # spends minutes downloading language servers.
   info "Installing language servers and formatters via Mason"
-  nvim --headless -c 'lua
-    require("lazy").load({ plugins = { "mason-lspconfig.nvim", "mason-tool-installer.nvim" } })
+  local mason_raw mason_out mason_markers
+  if ! mason_raw="$(nvim --headless -c 'lua
+    local ok, err = xpcall(function()
+      require("lazy").load({ plugins = { "mason-lspconfig.nvim", "mason-tool-installer.nvim" } })
+      local reg = require("mason-registry")
 
-    local ok, reg = pcall(require, "mason-registry")
-    if not ok then vim.cmd("qa!") return end
+      -- The registry index is downloaded lazily. Until it lands
+      -- get_all_packages() is empty, nothing can install, and a naive wait exits
+      -- immediately having done nothing.
+      local refreshed = false
+      reg.refresh(function() refreshed = true end)
+      if not vim.wait(300000, function() return refreshed end, 250) then
+        error("Mason registry refresh timed out")
+      end
 
-    -- The registry index is downloaded lazily. Until it lands
-    -- get_all_packages() is empty, nothing can install, and a naive wait exits
-    -- immediately having done nothing.
-    local refreshed = false
-    reg.refresh(function() refreshed = true end)
-    vim.wait(300000, function() return refreshed end, 250)
-
-    -- Install exactly what the config declares, rather than trusting
-    -- ensure_installed to have fired before the registry was ready.
-    local want = {}
-    local ok_ml, ml = pcall(require, "mason-lspconfig")
-    if ok_ml and ml.get_mappings then
+      -- Install exactly what the config declares, rather than trusting
+      -- ensure_installed to have fired before the registry was ready.
+      local want = {}
+      local ml = require("mason-lspconfig")
       local to_package = ml.get_mappings().lspconfig_to_package
       for server in pairs(require("config.servers")) do
-        if to_package[server] then want[to_package[server]] = true end
+        if not to_package[server] then error("no Mason package mapping for " .. server) end
+        want[to_package[server]] = true
       end
-    end
-    for _, tool in ipairs(require("config.tools")) do want[tool] = true end
+      for _, tool in ipairs(require("config.tools")) do want[tool] = true end
 
-    for name in pairs(want) do
-      local found, pkg = pcall(reg.get_package, name)
-      if found and not pkg:is_installed() then pcall(function() pkg:install() end) end
-    end
-
-    -- Wait until nothing has been installing for a short settle period, so we
-    -- do not exit during the gap between two queued downloads. This can take
-    -- several minutes, so report progress rather than looking hung.
-    local settle_ms, timeout_ms = 20000, 1200000
-    local idle_since, last_report = nil, 0
-
-    vim.wait(timeout_ms, function()
-      local busy = {}
-      for _, p in ipairs(reg.get_all_packages()) do
-        if p:is_installing() then busy[#busy + 1] = p.name end
+      for name in pairs(want) do
+        local pkg = reg.get_package(name)
+        if not pkg:is_installed() and not pkg:is_installing() then pkg:install() end
       end
 
-      local now = vim.uv.now()
-      if now - last_report >= 15000 then
-        last_report = now
-        local done = #reg.get_installed_packages()
-        if #busy > 0 then
-          table.sort(busy)
-          print(("  ... %d installed, building: %s"):format(done, table.concat(busy, ", ")))
-        else
-          print(("  ... %d installed"):format(done))
+      -- Wait until nothing has been installing for a short settle period, so we
+      -- do not exit during the gap between two queued downloads. This can take
+      -- several minutes, so report progress rather than looking hung.
+      local settle_ms, timeout_ms = 20000, 1200000
+      local idle_since, last_report = nil, 0
+
+      local settled = vim.wait(timeout_ms, function()
+        local busy = {}
+        for _, p in ipairs(reg.get_all_packages()) do
+          if p:is_installing() then busy[#busy + 1] = p.name end
         end
-      end
 
-      if #busy > 0 then
-        idle_since = nil
-        return false
-      end
-      idle_since = idle_since or now
-      return (now - idle_since) >= settle_ms
-    end, 1000)
+        local now = vim.uv.now()
+        if now - last_report >= 15000 then
+          last_report = now
+          local done = #reg.get_installed_packages()
+          if #busy > 0 then
+            table.sort(busy)
+            print(("  ... %d installed, building: %s"):format(done, table.concat(busy, ", ")))
+          else
+            print(("  ... %d installed"):format(done))
+          end
+        end
 
-    local names = {}
-    for _, p in ipairs(reg.get_installed_packages()) do names[#names + 1] = p.name end
-    table.sort(names)
-    print("mason installed " .. #names .. ": " .. table.concat(names, ", "))
-  ' +qa 2>&1 | grep -E "^  \.\.\.|^mason installed" || true
+        if #busy > 0 then
+          idle_since = nil
+          return false
+        end
+        idle_since = idle_since or now
+        return (now - idle_since) >= settle_ms
+      end, 1000)
+      if not settled then error("Mason installation timed out") end
+
+      local missing = {}
+      local wanted = 0
+      for name in pairs(want) do
+        wanted = wanted + 1
+        if not reg.get_package(name):is_installed() then missing[#missing + 1] = name end
+      end
+      if #missing > 0 then
+        table.sort(missing)
+        error("missing requested packages: " .. table.concat(missing, ", "))
+      end
+      print(("mason: OK %d requested packages installed"):format(wanted))
+    end, debug.traceback)
+    if not ok then print("mason: FAILED " .. tostring(err):gsub("\n", " | ")) end
+  ' +qa 2>&1)"; then
+    [[ -n "$mason_raw" ]] && printf '%s\n' "$mason_raw"
+    die "Mason installation failed before reporting a result."
+  fi
+
+  printf '%s\n' "$mason_raw" | grep -E '^  \.\.\.' || true
+  mason_out="$(printf '%s\n' "$mason_raw" | grep -E '^mason:' || true)"
+  mason_markers="$(printf '%s\n' "$mason_out" | grep -c '^mason:' || true)"
+  [[ "$mason_markers" == 1 ]] || die "Mason did not report exactly one installation result."
+  [[ "$mason_out" == "mason: OK "* ]] || die "Mason installation was incomplete: ${mason_out#mason: }"
+  printf '%s\n' "$mason_out"
 
   ok "language servers installed"
 }
@@ -1061,12 +1205,25 @@ verify() {
     warn "config load not checked (--no-sync); run 'nvim' and ':checkhealth' yourself"
   else
     local out
-    out="$(nvim --headless -c 'qa' 2>&1 | grep -viE '^\s*$' || true)"
-    if [[ -z "$out" ]]; then
+    if ! out="$(nvim --headless -c 'qa' 2>&1)"; then
+      err "config failed to load:"
+      if [[ -n "$out" ]]; then
+        local line count=0
+        while (( count < 20 )) && IFS= read -r line; do
+          printf '%s\n' "$line"
+          count=$((count + 1))
+        done <<< "$out"
+      fi
+      failed=1
+    elif [[ -z "$out" ]]; then
       ok "config loads without errors"
     else
       err "config reported errors on startup:"
-      printf '%s\n' "$out" | head -20
+      local line count=0
+      while (( count < 20 )) && IFS= read -r line; do
+        printf '%s\n' "$line"
+        count=$((count + 1))
+      done <<< "$out"
       failed=1
     fi
   fi

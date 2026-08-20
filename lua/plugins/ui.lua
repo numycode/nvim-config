@@ -39,22 +39,40 @@ local function tabline_width(text) return vim.api.nvim_eval_statusline(text, { u
 -- and nothing else. A synchronous `vim.fn.system("git rev-list ...")` in that
 -- position costs ~11ms of blocked UI per keystroke, measured -- against 7.3us to
 -- render the whole bar 1000 times from cache.
-local gitbar = { text = "", ahead = 0, behind = 0, in_repo = false, pending = false, checked = 0 }
+local gitbar = {
+  text = "",
+  ahead = 0,
+  behind = 0,
+  in_repo = false,
+  pending = false,
+  queued = false,
+  generation = 0,
+  checked = 0,
+}
 
 local GITBAR_THROTTLE_MS = 5000
 
 local function gitbar_refresh(force)
   local now = vim.uv.now()
 
-  if gitbar.pending or (not force and now - gitbar.checked < GITBAR_THROTTLE_MS) then
+  if gitbar.pending then
+    gitbar.queued = gitbar.queued or force
+    return
+  end
+  if not force and now - gitbar.checked < GITBAR_THROTTLE_MS then
     return
   end
 
   gitbar.pending, gitbar.checked = true, now
+  gitbar.generation = gitbar.generation + 1
 
   local cwd = vim.uv.cwd()
+  local generation = gitbar.generation
 
   local function publish(field, value)
+    if generation ~= gitbar.generation or gitbar.queued then
+      return
+    end
     -- These callbacks run in a fast event context: assigning to a Lua table is
     -- legal, calling into the API is not, so the redraw is scheduled.
     if gitbar[field] ~= value then
@@ -79,6 +97,17 @@ local function gitbar_refresh(force)
     { "git", "rev-list", "--left-right", "--count", "@{upstream}...HEAD" },
     { cwd = cwd, text = true },
     function(out)
+      if generation ~= gitbar.generation then
+        return
+      end
+      if gitbar.queued then
+        gitbar.pending = false
+        gitbar.queued = false
+        gitbar.generation = gitbar.generation + 1
+        vim.schedule(function() gitbar_refresh(true) end)
+        return
+      end
+
       local behind, ahead = tostring(out.stdout or ""):match("(%d+)%s+(%d+)")
       local parts = {}
 
@@ -98,6 +127,11 @@ local function gitbar_refresh(force)
       -- branch has moved, not just how it reads.
       gitbar.ahead, gitbar.behind = tonumber(ahead), tonumber(behind)
       publish("text", table.concat(parts, " "))
+
+      if gitbar.queued then
+        gitbar.queued = false
+        vim.schedule(function() gitbar_refresh(true) end)
+      end
     end
   )
 end

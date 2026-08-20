@@ -12,8 +12,8 @@ TOML, Markdown, SQL and XML.
 Neovim **0.12+** is required. The 0.11 APIs this config uses (`vim.lsp.config`,
 `vim.lsp.foldexpr`, `vim.hl.on_yank`) are not the constraint — `nvim-treesitter`'s `main`
 branch calls `vim.list.unique()`, which does not exist before 0.12, and parser installation
-fails without it. No distribution packages 0.12 yet, so `install.sh` installs the upstream
-tarball on Linux.
+fails without it. `install.sh` uses a distribution package when it is new enough and otherwise
+stages and validates the upstream tarball before replacing an existing installation.
 
 `./install.sh` installs all of this for you — see [Install](#install). The table below is
 what it sets up, and what to install by hand on an unsupported platform.
@@ -87,6 +87,10 @@ It is safe to re-run — every step checks before acting. Run from a clone anywh
 symlinks that directory to `~/.config/nvim`; an existing config is moved aside to
 `~/.config/nvim.bak.<timestamp>` after asking.
 
+RHEL and compatible distributions need EPEL for `ripgrep` and `fd-find`. The installer enables
+CodeReady Builder (through `subscription-manager` on RHEL), installs the matching EPEL release,
+and then installs the normal package set. A subscribed RHEL system is required for that repository.
+
 | Flag | Effect |
 | --- | --- |
 | `--check` | Report what is missing, change nothing |
@@ -99,9 +103,8 @@ symlinks that directory to `~/.config/nvim`; an existing config is moved aside t
 Several tools come from upstream rather than the system package manager, because the packaged
 versions are too old or missing:
 
-- **Neovim** — whenever the packaged build is older than 0.12, which today means every
-  distribution (Debian stable ships 0.10.4, Ubuntu 0.11.6, Fedora 41 0.10.4). Installed to
-  `/opt/nvim` with a symlink in `/usr/local/bin`.
+- **Neovim** — whenever the packaged build is older than 0.12. The replacement is staged and
+  validated under `/opt` before `/opt/nvim` is changed, with a symlink in `/usr/local/bin`.
 - **lazygit** — absent from Debian bookworm. Installed to `~/.local/bin`.
 - **gh** — likewise absent from Debian bookworm. Installed to `~/.local/bin`.
 - **uv** — via the official Astral installer.
@@ -112,10 +115,10 @@ On Debian the `fd` binary is installed as `fdfind`; the script symlinks it to `~
 because the snacks picker looks for `fd`. If `~/.local/bin` is not on your `PATH`, the script
 adds it for its own run and tells you to persist it in your shell profile.
 
-The final step runs `:Lazy restore`, which installs the exact commits pinned in
-`lazy-lock.json` rather than updating to latest, then loads the LSP stack so Mason downloads
-the language servers during setup rather than during your first edit. Run `:Lazy update`
-yourself when you actually want newer plugins.
+The final step runs `:Lazy restore` twice, which installs the exact commits pinned in
+`lazy-lock.json` rather than updating to latest and also corrects drift when the first pass has
+to install a new plugin. It then verifies the requested Treesitter and Mason sets rather than
+accepting an empty probe. Run `:Lazy update` yourself when you actually want newer plugins.
 
 ### Manual
 
@@ -148,7 +151,7 @@ with `:Lazy` and `:Mason`, then `:checkhealth`.
 ## Layout
 
 ```
-install.sh                cross-platform installer (macOS / Debian / Fedora)
+  install.sh                cross-platform installer (macOS / Debian / Fedora / RHEL)
 init.lua                  leader keys, config.* requires, lazy.nvim bootstrap
 lua/config/
   options.lua             vim.opt, folding, diagnostics presentation

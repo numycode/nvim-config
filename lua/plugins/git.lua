@@ -264,6 +264,7 @@ return {
       require("git-conflict").setup(opts)
 
       local group = vim.api.nvim_create_augroup("git-conflict-maps", { clear = true })
+      local diagnostics_before_conflict = {}
 
       -- The plugin fires these with no payload -- `nvim_exec_autocmds("User",
       -- { pattern = ... })` and nothing else (git-conflict.lua:408) -- so the
@@ -279,6 +280,9 @@ return {
           -- attached to it reports nonsense until the conflict is resolved.
           -- Shares state with Snacks.toggle.diagnostics() on <leader>ud, which
           -- will therefore read "off" inside a conflicted buffer.
+          if diagnostics_before_conflict[buf] == nil then
+            diagnostics_before_conflict[buf] = vim.diagnostic.is_enabled({ bufnr = buf })
+          end
           vim.diagnostic.enable(false, { bufnr = buf })
 
           -- Only once a conflict is present, and only in that buffer: these four
@@ -301,12 +305,21 @@ return {
         callback = function()
           local buf = vim.api.nvim_get_current_buf()
 
-          vim.diagnostic.enable(true, { bufnr = buf })
+          local was_enabled = diagnostics_before_conflict[buf]
+          diagnostics_before_conflict[buf] = nil
+          if was_enabled ~= nil then
+            vim.diagnostic.enable(was_enabled, { bufnr = buf })
+          end
 
           for _, lhs in ipairs({ "<leader>gxo", "<leader>gxt", "<leader>gxb", "<leader>gxn" }) do
             pcall(vim.keymap.del, "n", lhs, { buffer = buf })
           end
         end,
+      })
+
+      vim.api.nvim_create_autocmd("BufWipeout", {
+        group = group,
+        callback = function(event) diagnostics_before_conflict[event.buf] = nil end,
       })
     end,
   },

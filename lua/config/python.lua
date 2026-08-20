@@ -1,10 +1,16 @@
 local M = {}
 
-local function project_root() return vim.fs.root(0, { "pyproject.toml", "uv.lock", ".git" }) or vim.fn.getcwd() end
+local function project_root(bufnr)
+  bufnr = bufnr or 0
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  return vim.fs.root(bufnr, { "pyproject.toml", "uv.lock", ".git" })
+    or (name ~= "" and vim.fs.dirname(name))
+    or vim.fn.getcwd()
+end
 
 local function run_async(cmd, desc)
   vim.system(cmd, {
-    cwd = project_root(),
+    cwd = project_root(0),
     text = true,
   }, function(result)
     vim.schedule(function()
@@ -79,12 +85,13 @@ local function venv_python(dir)
   return nil
 end
 
---- Find the interpreter for the current project.
+--- Find the interpreter for a project buffer or root.
 --- Without this, the server resolves imports against the system interpreter and
 --- every third-party import shows up as unresolved.
+---@param target? integer|string buffer number or project root
 ---@return string|nil path
 ---@return string|nil source
-function M.detect_venv()
+function M.detect_venv(target)
   if vim.env.VIRTUAL_ENV then
     local python = venv_python(vim.env.VIRTUAL_ENV)
     if python then
@@ -92,7 +99,7 @@ function M.detect_venv()
     end
   end
 
-  local root = project_root()
+  local root = type(target) == "string" and target or project_root(target or 0)
 
   for _, name in ipairs({ ".venv", "venv", ".env" }) do
     local python = venv_python(vim.fs.joinpath(root, name))
@@ -108,34 +115,40 @@ end
 -- is swapped back in lua/plugins/lsp.lua.
 local python_servers = { basedpyright = true, pyright = true }
 
---- Point the Python language server at `path` for this project.
+--- Point one Python language server at `path`, or clear its stale path.
 ---
 --- Deliberately does not touch `vim.g.python3_host_prog`: that names the
 --- interpreter hosting Neovim's `:python3` provider (which needs pynvim), not
 --- the project interpreter. Pointing it at a project venv forces Neovim to
 --- re-probe the provider, costing ~160ms on the first Python buffer.
----@param path string
-function M.set_python_path(path)
-  for _, client in ipairs(vim.lsp.get_clients()) do
-    if python_servers[client.name] then
-      client.settings = vim.tbl_deep_extend("force", client.settings or {}, {
-        python = { pythonPath = path },
-      })
-
-      client:notify("workspace/didChangeConfiguration", { settings = client.settings })
-    end
+---@param client vim.lsp.Client
+---@param path string|nil
+function M.set_python_path(client, path)
+  if not python_servers[client.name] then
+    return
   end
+
+  client.settings = client.settings or {}
+  client.settings.python = client.settings.python or {}
+  client.settings.python.pythonPath = path
+  client:notify("workspace/didChangeConfiguration", { settings = client.settings })
+end
+
+local function update_client(client, target)
+  local path = M.detect_venv(target)
+  M.set_python_path(client, path)
 end
 
 local augroup = vim.api.nvim_create_augroup("user_python", { clear = true })
 
-vim.api.nvim_create_autocmd({ "VimEnter", "DirChanged" }, {
+vim.api.nvim_create_autocmd("DirChanged", {
   group = augroup,
   desc = "Point Python tooling at the project virtualenv",
   callback = function()
-    local path = M.detect_venv()
-    if path then
-      M.set_python_path(path)
+    for _, client in ipairs(vim.lsp.get_clients()) do
+      if python_servers[client.name] then
+        update_client(client, client.root_dir or vim.fn.getcwd())
+      end
     end
   end,
 })
@@ -151,10 +164,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
       return
     end
 
-    local path = M.detect_venv()
-    if path then
-      M.set_python_path(path)
-    end
+    update_client(client, event.buf)
   end,
 })
 
@@ -166,7 +176,10 @@ vim.api.nvim_create_user_command("PythonVenv", function()
     return
   end
 
-  M.set_python_path(path)
+  local clients = vim.lsp.get_clients({ bufnr = 0 })
+  for _, client in ipairs(clients) do
+    M.set_python_path(client, path)
+  end
   vim.notify("Python interpreter (" .. source .. "):\n" .. path, vim.log.levels.INFO)
 end, {
   desc = "Show and re-apply the detected Python interpreter",

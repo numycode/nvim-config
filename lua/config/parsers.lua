@@ -120,7 +120,7 @@ function M.ensure(opts)
   end
 
   -- Deliberately just the batch and its handle -- see the treesitter notes in
-  -- CLAUDE.md. nvim-treesitter drops one to three parsers out of a 26-parser
+  -- AGENTS.md. nvim-treesitter drops one to three parsers out of a 26-parser
   -- batch and resolves the handle anyway, and neither polling the wanted set
   -- nor reinstalling the shortfall fixed it here: polling to completion stalls
   -- for the whole budget, and a retry loop with stall detection measured

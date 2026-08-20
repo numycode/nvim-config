@@ -2,7 +2,23 @@ return {
   {
     "stevearc/conform.nvim",
     event = { "BufWritePre" },
-    cmd = { "ConformInfo" },
+    cmd = { "ConformInfo", "FormatDisable", "FormatEnable" },
+    keys = {
+      {
+        "<leader>cf",
+        function() require("conform").format({ async = true, lsp_format = "fallback" }) end,
+        mode = { "n", "v" },
+        desc = "Format buffer",
+      },
+      {
+        "<leader>uF",
+        function()
+          vim.g.disable_autoformat = not vim.g.disable_autoformat
+          vim.notify("Format on save " .. (vim.g.disable_autoformat and "disabled" or "enabled"), vim.log.levels.INFO)
+        end,
+        desc = "Toggle format on save",
+      },
+    },
     opts = {
       format_on_save = function(bufnr)
         -- Honour the FormatDisable/FormatEnable commands and <leader>uF.
@@ -32,13 +48,6 @@ return {
     config = function(_, opts)
       require("conform").setup(opts)
 
-      vim.keymap.set(
-        { "n", "v" },
-        "<leader>cf",
-        function() require("conform").format({ async = true, lsp_format = "fallback" }) end,
-        { desc = "Format buffer", silent = true }
-      )
-
       vim.api.nvim_create_user_command("FormatDisable", function(args)
         if args.bang then
           vim.b.disable_autoformat = true
@@ -56,11 +65,6 @@ return {
       end, {
         desc = "Re-enable format on save",
       })
-
-      vim.keymap.set("n", "<leader>uF", function()
-        vim.g.disable_autoformat = not vim.g.disable_autoformat
-        vim.notify("Format on save " .. (vim.g.disable_autoformat and "disabled" or "enabled"), vim.log.levels.INFO)
-      end, { desc = "Toggle format on save", silent = true })
     end,
   },
 }

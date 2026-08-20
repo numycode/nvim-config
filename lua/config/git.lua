@@ -49,7 +49,7 @@ end
 ---
 --- Calling neogit's commit action directly does not work, in either of the two
 --- available shapes. `neogit.action("commit", "commit")()` was already measured
---- to block the event loop and open no editor (CLAUDE.md); running the same
+--- to block the event loop and open no editor (AGENTS.md); running the same
 --- action inside `require("neogit.lib.async").void(...)` -- on the theory that
 --- the missing piece was the coroutine context that popup/init.lua:376 supplies
 --- -- was measured here and is **no better**: it hangs Neovim outright, with the

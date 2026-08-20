@@ -98,11 +98,7 @@ vim.api.nvim_create_autocmd("BufWinEnter", {
 vim.api.nvim_create_autocmd({ "FocusGained", "TermClose", "TermLeave" }, {
   group = augroup,
   desc = "Reload files changed outside of Neovim",
-  callback = function()
-    if vim.o.buftype ~= "nofile" then
-      vim.cmd("checktime")
-    end
-  end,
+  callback = function() vim.cmd("checktime") end,
 })
 
 vim.api.nvim_create_autocmd("VimResized", {
