@@ -1,5 +1,133 @@
 -- snacks.nvim provides the bulk of the IDE surface: picker, file explorer,
 -- terminal, dashboard, notifier, indent guides and the fold/git status column.
+local icons = require("config.icons")
+
+local picker_nerd
+
+local function is_pua(codepoint)
+  return (codepoint >= 0xE000 and codepoint <= 0xF8FF)
+    or (codepoint >= 0xF0000 and codepoint <= 0xFFFFD)
+    or (codepoint >= 0x100000 and codepoint <= 0x10FFFD)
+end
+
+local function without_pua(value)
+  if type(value) == "string" then
+    local result = {}
+
+    for index = 0, vim.fn.strchars(value) - 1 do
+      local codepoint = vim.fn.strgetchar(value, index)
+
+      if not is_pua(codepoint) then
+        result[#result + 1] = vim.fn.nr2char(codepoint)
+      end
+    end
+
+    return table.concat(result)
+  end
+
+  if type(value) ~= "table" then
+    return value
+  end
+
+  local result = {}
+
+  for key, child in pairs(value) do
+    result[key] = without_pua(child)
+  end
+
+  return result
+end
+
+local function picker_mode()
+  local nerd = icons.enabled()
+  local config = Snacks.config.picker
+  local picker_icons = nerd and vim.deepcopy(picker_nerd.icons) or without_pua(picker_nerd.icons)
+  local severity = vim.deepcopy(picker_nerd.severity)
+
+  if not nerd then
+    picker_icons.files.enabled = false
+    severity.icons = false
+    severity.level = true
+  end
+
+  config.prompt = nerd and picker_nerd.prompt or "> "
+  config.icons = picker_icons
+  config.formatters = config.formatters or {}
+  config.formatters.severity = severity
+
+  for _, picker in ipairs(Snacks.picker.get()) do
+    picker.opts.prompt = config.prompt
+    picker.opts.icons = vim.deepcopy(picker_icons)
+    picker.opts.formatters.severity.icons = severity.icons
+    picker.opts.formatters.severity.level = severity.level
+    picker:refresh()
+  end
+end
+
+local function toggle_dashboard_icons(dashboard)
+  -- Snacks closes a floating dashboard before invoking its action and clears
+  -- `win`; the startup dashboard stays open and only needs an in-place update.
+  local reopen = dashboard and dashboard.win == nil
+
+  vim.schedule(function()
+    icons.toggle()
+    if reopen then
+      Snacks.dashboard()
+    end
+  end)
+end
+
+local function dashboard_item(nerd_icon, plain_icon, item)
+  item.icon = ""
+  item.nerd_icon = nerd_icon
+  item.plain_icon = plain_icon
+  return item
+end
+
+local function dashboard_keys()
+  return {
+    dashboard_item(" ", "? ", {
+      key = "f",
+      desc = "Find file",
+      action = ":lua Snacks.dashboard.pick('files')",
+    }),
+    dashboard_item(" ", "+ ", { key = "n", desc = "New file", action = ":ene | startinsert" }),
+    dashboard_item(" ", "/ ", {
+      key = "g",
+      desc = "Find text",
+      action = ":lua Snacks.dashboard.pick('live_grep')",
+    }),
+    dashboard_item(" ", "~ ", {
+      key = "r",
+      desc = "Recent files",
+      action = ":lua Snacks.dashboard.pick('oldfiles')",
+    }),
+    dashboard_item(" ", "* ", {
+      key = "c",
+      desc = "Config",
+      action = ":lua Snacks.dashboard.pick('files', { cwd = vim.fn.stdpath('config') })",
+    }),
+    dashboard_item("󰉋 ", "> ", {
+      key = "o",
+      desc = "Open folder",
+      action = ":lua require('config.folder').open()",
+    }),
+    dashboard_item(" ", "@ ", { key = "s", desc = "Restore session", section = "session" }),
+    dashboard_item("󰒲 ", ": ", {
+      key = "l",
+      desc = "Lazy",
+      action = ":Lazy",
+      enabled = package.loaded.lazy ~= nil,
+    }),
+    dashboard_item("󰍹 ", "I ", {
+      key = "i",
+      desc = "Toggle icons",
+      action = toggle_dashboard_icons,
+    }),
+    dashboard_item(" ", "x ", { key = "q", desc = "Quit", action = ":qa" }),
+  }
+end
+
 return {
   {
     "folke/snacks.nvim",
@@ -39,23 +167,19 @@ return {
       },
       dashboard = {
         enabled = true,
+        formats = {
+          icon = function(item)
+            if item.nerd_icon then
+              return { icons.get(item.nerd_icon, item.plain_icon), width = 2, hl = "icon" }
+            end
+            if item.file and (item.icon == "file" or item.icon == "directory") then
+              return Snacks.dashboard.icon(item.file, item.icon)
+            end
+            return { item.icon, width = 2, hl = "icon" }
+          end,
+        },
         preset = {
-          keys = {
-            { icon = " ", key = "f", desc = "Find file", action = ":lua Snacks.dashboard.pick('files')" },
-            { icon = " ", key = "n", desc = "New file", action = ":ene | startinsert" },
-            { icon = " ", key = "g", desc = "Find text", action = ":lua Snacks.dashboard.pick('live_grep')" },
-            { icon = " ", key = "r", desc = "Recent files", action = ":lua Snacks.dashboard.pick('oldfiles')" },
-            {
-              icon = " ",
-              key = "c",
-              desc = "Config",
-              action = ":lua Snacks.dashboard.pick('files', { cwd = vim.fn.stdpath('config') })",
-            },
-            { icon = "󰉋 ", key = "o", desc = "Open folder", action = ":lua require('config.folder').open()" },
-            { icon = " ", key = "s", desc = "Restore session", section = "session" },
-            { icon = "󰒲 ", key = "l", desc = "Lazy", action = ":Lazy", enabled = package.loaded.lazy ~= nil },
-            { icon = " ", key = "q", desc = "Quit", action = ":qa" },
-          },
+          keys = dashboard_keys(),
         },
         sections = {
           { section = "header" },
@@ -316,6 +440,29 @@ return {
       },
     },
     init = function()
+      local icon_group = vim.api.nvim_create_augroup("icon-mode-snacks", { clear = true })
+
+      vim.api.nvim_create_autocmd("FileType", {
+        group = icon_group,
+        pattern = "snacks_dashboard",
+        callback = function(event)
+          vim.keymap.set("n", "<leader>ui", toggle_dashboard_icons, {
+            buffer = event.buf,
+            silent = true,
+            desc = "Toggle UI icons",
+          })
+        end,
+      })
+
+      vim.api.nvim_create_autocmd("User", {
+        group = icon_group,
+        pattern = "IconsChanged",
+        callback = function()
+          picker_mode()
+          Snacks.dashboard.update()
+        end,
+      })
+
       vim.api.nvim_create_autocmd("User", {
         pattern = "VeryLazy",
         callback = function()
@@ -333,6 +480,18 @@ return {
           Snacks.toggle.dim():map("<leader>uD")
         end,
       })
+    end,
+    config = function(_, opts)
+      require("snacks").setup(opts)
+
+      local resolved = Snacks.picker.config.get()
+
+      picker_nerd = {
+        prompt = resolved.prompt,
+        icons = vim.deepcopy(resolved.icons),
+        severity = vim.deepcopy(resolved.formatters.severity),
+      }
+      picker_mode()
     end,
   },
 }

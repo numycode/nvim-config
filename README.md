@@ -34,13 +34,22 @@ what it sets up, and what to install by hand on an unsupported platform.
 | `lazygit` | git panel (`<leader>gz`) | `brew install lazygit` | see [lazygit install](https://github.com/jesseduffield/lazygit#installation) |
 | `gh` | GitHub PR/issue review (`<leader>go`) — run `gh auth login` after | `brew install gh` | installed from the upstream release by `install.sh` |
 | `wakatime-cli` | time tracking, statusline total | installed by `install.sh` to `~/.local/bin` | same |
-| A Nerd Font | icons throughout | `brew install --cask font-jetbrains-mono-nerd-font` | [nerdfonts.com](https://www.nerdfonts.com/) |
 
 ### Optional
 
 | Tool | Adds |
 | --- | --- |
 | `delta` | nicer lazygit diffs (`brew install git-delta`) |
+| A Nerd Font | richer UI icons; the installer uses JetBrainsMono Nerd Font by default |
+
+### SSH and icons
+
+SSH sessions start in plain-icon mode because Neovim runs on the server and cannot detect the
+font selected by the client terminal. Press **Space, u, i**, choose **Toggle icons** with `i` on
+the dashboard, or run `:Icons` to switch for the current Neovim process. Nothing is saved.
+
+Use `:Icons nerd` or `:Icons plain` to select a mode directly. To override the SSH default before
+startup, use `NVIM_ICONS=nerd nvim` (or `NVIM_ICONS=plain nvim`).
 
 ## Install
 
@@ -207,7 +216,7 @@ everything. `<leader>sk` searches all keymaps.
 | `<leader>go` | **github** — `gop` PRs, `goi` issues, `gor` start review, `gon` notifications (needs `gh auth login`) |
 | `<leader>gx` | **conflict** — `gxo` ours, `gxt` theirs, `gxb` both, `gxn` neither, `gxq` quickfix |
 | `<leader>x` | **diagnostics** — `xx` workspace, `xX` buffer, `xs` symbols, `xt` TODOs, `xq` quickfix, `xL` loclist |
-| `<leader>u` | **UI toggles** — `uC` colorscheme, `uh` inlay hints, `uw` wrap, `ul` relative numbers, `ud` diagnostics, `uF` format on save, `uc` sticky context |
+| `<leader>u` | **UI toggles** — `uC` colorscheme, `ui` Nerd Font icons, `uh` inlay hints, `uw` wrap, `ul` relative numbers, `ud` diagnostics, `uF` format on save, `uc` sticky context |
 | `<leader>b` | **buffer** — `bd` delete, `bo` delete others, `bn` next, `bb` alternate, `bp` pin |
 | `<leader>r` | **refactor** — `rr` menu, `rf` extract function, `rv` extract variable, `ri` inline variable |
 | `<leader>m` | **multicursor** — `ma` cursor at next match, `mA` prev match, `ms` skip, `mm` all matches, `ml` split selection |
@@ -246,7 +255,7 @@ the built-in visual-block `I`/`A`, which also works charwise and linewise.
 ### Git, by task
 
 The git UI is [Neogit](https://github.com/NeogitOrg/neogit) — a panel where you stage and
-commit, opened with `<leader>gg` or the `󰊢` button in the status bar. If you are not fluent in
+commit, opened with `<leader>gg` or the Git button in the status bar. If you are not fluent in
 git, this table is the short version. Every key below also shows up in which-key.
 
 | I want to… | Do this |

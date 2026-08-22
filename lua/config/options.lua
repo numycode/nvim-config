@@ -57,8 +57,6 @@ opt.foldtext = ""
 opt.foldlevel = 99
 opt.foldlevelstart = 99
 
-vim.g.have_nerd_font = true
-
 -- No plugin here uses a remote provider host. Leaving python3 enabled costs
 -- ~160ms on the first Python buffer, because vim-wakatime probes has('python3')
 -- and Neovim answers by spawning an interpreter. wakatime only uses that as a

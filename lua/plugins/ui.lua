@@ -2,6 +2,7 @@
 -- <leader>p keymaps in plugins/webpreview.lua drive the same toggle. Required in
 -- lualine's `config` rather than here, for the reason gitbar_watch() is: this file
 -- is read during startup, and a bare `nvim` should pay for neither.
+local icons = require("config.icons")
 local preview
 
 -- Custom-area highlights take literal colours rather than a highlight link, so pull
@@ -30,6 +31,38 @@ end
 -- Width a tabline fragment occupies once its `%` escapes are resolved. This is how
 -- bufferline sizes custom areas (bufferline/custom_area.lua), so the two agree.
 local function tabline_width(text) return vim.api.nvim_eval_statusline(text, { use_tabline = true }).width end
+
+local function filetype_label()
+  local filetype = vim.bo.filetype
+
+  if filetype == "" or not icons.enabled() then
+    return filetype
+  end
+
+  local name = vim.api.nvim_buf_get_name(0)
+  local icon = require("nvim-web-devicons").get_icon(vim.fs.basename(name), vim.fn.fnamemodify(name, ":e"), {
+    default = true,
+  })
+
+  return icon and (icon .. " " .. filetype) or filetype
+end
+
+local function which_key_label(key)
+  if icons.enabled() then
+    return require("which-key.view").format(key)
+  end
+
+  return key
+    :gsub("<[cC][rR]>", "Enter")
+    :gsub("<[eE][sS][cC]>", "Escape")
+    :gsub("<[bB][sS]>", "Backspace")
+    :gsub("<[sS]pace>", "Space")
+    :gsub("<[tT]ab>", "Tab")
+    :gsub("<[cC]%-(.-)>", "Ctrl-%1")
+    :gsub("<[mM]%-(.-)>", "Alt-%1")
+    :gsub("<[dD]%-(.-)>", "Cmd-%1")
+    :gsub("<[sS]%-(.-)>", "Shift-%1")
+end
 
 -- State behind the statusline's git widgets: the Neogit button and the JetBrains
 -- ↑2 ↓1 divergence counter.
@@ -198,12 +231,13 @@ return {
           -- Hidden outside a git repo, where clicking it could only ever fail.
           -- `cond` is a plain boolean read of the cache; see `gitbar`.
           {
-            function() return "󰊢" end,
+            function() return icons.get("󰊢", "Git") end,
             cond = function() return gitbar.in_repo end,
             on_click = function() vim.cmd("Neogit") end,
           },
           {
             "branch",
+            icon = "",
             -- Clickable, like the branch widget in the JetBrains status bar.
             -- lualine wraps the component in a `%<n>@...@` click label, which
             -- only resolves because `mouse = "a"` is set in options.lua.
@@ -254,7 +288,11 @@ return {
           -- `cond` and the body are cheap reads -- see the comments in
           -- config.preview on why neither may require("livepreview") itself.
           {
-            function() return preview.running() and ("󰓛 Live :" .. preview.port) or "󰖟 Live" end,
+            function()
+              local label = preview.running() and ("Live :" .. preview.port) or "Live"
+
+              return icons.get(preview.running() and "󰓛 " or "󰖟 ", "") .. label
+            end,
             cond = function() return preview.previewable() end,
             color = function() return preview.running() and "DiagnosticOk" or nil end,
             on_click = function() preview.toggle() end,
@@ -267,9 +305,12 @@ return {
           -- so the statusline never drags it in ahead of VeryLazy. A failed refresh
           -- writes only to stderr, so the component simply empties.
           {
-            function() return require("wakatime").statusline() end,
+            function()
+              local status = require("wakatime").statusline()
+
+              return status ~= "" and (icons.get("󱑆 ", "") .. status) or ""
+            end,
             cond = function() return package.loaded.wakatime ~= nil end,
-            icon = "󱑆",
             __wakatime_statusline = true,
           },
           -- Active LSP clients for the current buffer.
@@ -287,7 +328,7 @@ return {
             end,
             cond = function() return vim.bo.buftype == "" end,
           },
-          "filetype",
+          filetype_label,
         },
         lualine_y = { "progress" },
         lualine_z = { "location" },
@@ -352,6 +393,20 @@ return {
       options = {
         mode = "buffers",
         diagnostics = "nvim_lsp",
+        get_element_icon = function(element)
+          if not icons.enabled() then
+            return "", nil
+          end
+
+          local name = vim.fs.basename(element.path or "")
+          local extension = element.extension or vim.fn.fnamemodify(name, ":e")
+
+          return require("nvim-web-devicons").get_icon(name, extension, { default = true })
+        end,
+        buffer_close_icon = "x",
+        modified_icon = "+",
+        left_trunc_marker = "<",
+        right_trunc_marker = ">",
         diagnostics_indicator = function(_, _, diagnostics)
           local icons = { error = " ", warning = " " }
           local result = ""
@@ -365,7 +420,9 @@ return {
 
           return result
         end,
-        separator_style = "slant",
+        -- Thin separators work in every terminal; the slanted defaults live in
+        -- Nerd Font's private-use area and would survive a runtime icon toggle.
+        separator_style = "thin",
         show_buffer_close_icons = true,
         show_close_icon = false,
         always_show_bufferline = true,
@@ -382,7 +439,7 @@ return {
         -- sidebar and draw the separator that lines up with the window split.
         custom_areas = {
           left = function()
-            local label = "  󰉋 Files "
+            local label = "  " .. icons.get("󰉋 ", "") .. "Files "
             local areas = {
               {
                 text = "%@v:lua.NvimTabline.toggle_explorer@" .. label .. "%X",
@@ -423,6 +480,10 @@ return {
     event = "VeryLazy",
     dependencies = { "nvim-tree/nvim-web-devicons" },
     opts = {
+      -- Dropbar's icon-disable path replaces its providers with blank tables,
+      -- and upstream has no supported way to restore them at runtime. Keep the
+      -- breadcrumbs font-safe in both modes rather than maintain plugin internals.
+      icons = { enable = false },
       bar = {
         -- Keep the winbar out of special buffers.
         --
@@ -482,6 +543,10 @@ return {
     opts = {
       preset = "modern",
       delay = function(ctx) return ctx.plugin and 0 or 300 end,
+      -- Automatic mapping icons are setup-time state. Keep them font-safe and
+      -- resolve only special-key labels dynamically when the popup is rendered.
+      icons = { mappings = false },
+      replace = { key = { which_key_label } },
       spec = {
         { "<leader>b", group = "buffer" },
         { "<leader>c", group = "code" },

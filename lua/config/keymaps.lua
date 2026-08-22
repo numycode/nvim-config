@@ -16,6 +16,7 @@ keymap("n", "<Esc>", "<cmd>nohlsearch<CR>", opts("Clear search highlight"))
 keymap("n", "<leader>w", "<cmd>write<CR>", opts("Save file"))
 keymap("n", "<leader>q", "<cmd>quit<CR>", opts("Quit window"))
 keymap("n", "<leader>Q", "<cmd>qall<CR>", opts("Quit all"))
+keymap("n", "<leader>ui", function() require("config.icons").toggle() end, opts("Toggle UI icons"))
 
 keymap("n", "<C-h>", "<C-w>h", opts("Move to left window"))
 keymap("n", "<C-j>", "<C-w>j", opts("Move to lower window"))

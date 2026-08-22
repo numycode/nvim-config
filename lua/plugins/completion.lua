@@ -1,3 +1,5 @@
+local icons = require("config.icons")
+
 return {
   {
     "saghen/blink.cmp",
@@ -45,6 +47,16 @@ return {
         menu = {
           border = "rounded",
           draw = {
+            columns = { { "label", "label_description", gap = 1 }, { "kind_icon" } },
+            components = {
+              kind_icon = {
+                text = function(ctx)
+                  local value = icons.enabled() and ctx.kind_icon or ctx.kind
+
+                  return value .. ctx.icon_gap
+                end,
+              },
+            },
             treesitter = { "lsp" },
           },
         },
