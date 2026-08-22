@@ -1237,6 +1237,66 @@ must not call `subscription-manager` or `dnf config-manager` at all.
 - `./install.sh --check --skip-font` passed on the Fedora host. A full fresh Fedora/Debian/RHEL
   bootstrap was not rerun, and the subscribed `subscription-manager` branch was not exercised.
 
+## Handoff: SSH-aware icon modes
+
+Added 2026-08-22 in commit `663627f`. Local Neovim sessions default to Nerd Font icons; sessions
+with `SSH_CONNECTION` or `SSH_TTY` default to plain mode because the server cannot detect the font
+selected by the client terminal. `NVIM_ICONS=nerd` and `NVIM_ICONS=plain` override that startup
+choice. The mode is process-local and is never persisted.
+
+`lua/config/icons.lua` is the source of truth. It owns the current mode, keeps
+`vim.g.have_nerd_font` synchronized for consumers that still inspect it, and emits the
+`User IconsChanged` event only when the value changes. User controls are `:Icons`,
+`:Icons nerd`, `:Icons plain`, `Space, u, i`, and `i` on the dashboard. UI code should read
+`config.icons.enabled()` or `config.icons.get(nerd, plain)` at render time rather than cache the
+startup value.
+
+The mode currently covers lualine, bufferline, Blink completion kinds, the Snacks dashboard and
+all Snacks picker icon groups. Active pickers are updated and refreshed in place. Plain picker
+mode is not just `icons.files.enabled = false`: Snacks also carries private-use glyphs in its
+prompt, Git, diagnostics, LSP, keymap, undo and kind tables. `snacks.lua` captures the fully
+resolved Nerd picker configuration after setup, recursively removes every PUA codepoint for plain
+mode, uses `> ` as the prompt, and shows diagnostic severity names instead of empty icons. Do not
+reduce this back to a file-icon toggle.
+
+Two plugin constraints are deliberate:
+
+- **Dropbar is always iconless.** At the pinned revision, disabling icons destructively replaces
+  its providers with blank tables and there is no supported reversible runtime API. Font-safe
+  breadcrumbs in both modes are better than mutating undocumented internals.
+- **Which-key mapping icons are always disabled.** Its `replace.key` formatter is dynamic: Nerd
+  mode delegates to `which-key.view.format`, while plain mode spells special keys as `Ctrl-S`,
+  `Enter`, `Escape`, and so on. Vim notation is still not user-facing prose.
+
+Dashboard toggling has an easy stacking bug. `Snacks.dashboard.update()` already rerenders every
+open dashboard. Calling `Snacks.dashboard()` afterwards opens a new floating dashboard over the
+startup dashboard. Dashboard actions receive their dashboard instance; Snacks closes a floating
+dashboard before invoking the action and leaves `dashboard.win == nil`, while the startup
+dashboard retains its window. `toggle_dashboard_icons()` uses that distinction: update the startup
+dashboard in place, but reopen exactly once when a floating dashboard was closed. The
+dashboard-local `Space, u, i` mapping passes no action instance and updates its current dashboard
+in place.
+
+### Measured
+
+| Claim | How it was established |
+| --- | --- |
+| Startup defaults and overrides | Clean local and SSH headless starts; SSH plus `NVIM_ICONS=nerd` resolved to Nerd mode |
+| Startup dashboard does not stack | 200x50 PTY, two `i` toggles: same buffer after each and exactly one `snacks_dashboard` buffer throughout |
+| Floating dashboard still works | Manual floating dashboard action closed its old buffer and reopened exactly one dashboard |
+| Diagnostics picker is plain-safe | Real buffer diagnostic plus active `diagnostics_buffer` picker: prompt/icon config and rendered lines/extmarks contained zero PUA glyphs |
+| Active picker round trip | The same diagnostics picker and the same explorer changed plain → Nerd (PUA present) → plain (zero PUA) without reopening |
+| Which-key is plain-safe | Actual popup under a sized PTY rendered with zero PUA glyphs |
+| Core UI is plain-safe | Resolved lualine, tabline, dashboard and Dropbar strings contained zero PUA glyphs under SSH |
+| Static checks | `stylua --check init.lua lua/`, `git diff --check`, local load and SSH load all passed |
+
+PUA checks must scan U+E000–F8FF, U+F0000–FFFFD and U+100000–10FFFD by codepoint. Scan extmark
+virtual text as well as buffer lines: pickers and popups do not necessarily store every visible
+glyph in ordinary lines. Use a real, explicitly sized PTY for dashboard and which-key behavior;
+headless startup never opens the dashboard and which-key completes its normal initialization on
+`VimEnter`. No screenshot was taken, so visual polish beyond alignment and glyph safety remains
+unverified.
+
 ## Style of work expected here
 
 Report what was measured, not what should follow from the code. Several bugs in this repo
