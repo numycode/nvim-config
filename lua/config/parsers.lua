@@ -82,8 +82,23 @@ local function ensure_cli()
   return vim.fn.executable("tree-sitter") == 1
 end
 
+local function default_max_jobs()
+  local gib = 1024 ^ 3
+  local memory = vim.uv.get_total_memory()
+  local constrained = vim.uv.get_constrained_memory()
+  if constrained > 0 then
+    memory = math.min(memory, constrained)
+  end
+  memory = math.min(memory, vim.uv.get_available_memory())
+
+  -- Upstream otherwise starts up to 100 parser tasks concurrently. Budget one
+  -- compiler per 2 GiB, then cap for CPU use and diminishing install returns.
+  local memory_jobs = math.max(1, math.floor(memory / (2 * gib)))
+  return math.min(memory_jobs, vim.uv.available_parallelism(), 4)
+end
+
 --- Install any parser that is not already on disk.
----@param opts? { timeout_ms?: integer } when timeout_ms is set, block until done
+---@param opts? { timeout_ms?: integer, max_jobs?: integer } when timeout_ms is set, block until done
 ---@return integer installed, integer wanted, string|nil error, string[] missing
 function M.ensure(opts)
   opts = opts or {}
@@ -119,6 +134,11 @@ function M.ensure(opts)
     return report(("tree-sitter CLI not found; run `npm install` in %s"):format(vim.fn.stdpath("config")))
   end
 
+  local max_jobs = opts.max_jobs or default_max_jobs()
+  if type(max_jobs) ~= "number" or max_jobs < 1 or max_jobs ~= math.floor(max_jobs) then
+    return report("max_jobs must be a positive integer")
+  end
+
   -- Deliberately just the batch and its handle -- see the treesitter notes in
   -- AGENTS.md. nvim-treesitter drops one to three parsers out of a 26-parser
   -- batch and resolves the handle anyway, and neither polling the wanted set
@@ -128,7 +148,7 @@ function M.ensure(opts)
   -- So report the shortfall honestly; install.sh calls ensure() twice, which is
   -- what actually gets all 26 in place.
   local done, err = pcall(function()
-    local handle = nts.install(missing_parsers())
+    local handle = nts.install(missing_parsers(), { max_jobs = max_jobs })
     if opts.timeout_ms and handle and handle.wait then
       handle:wait(opts.timeout_ms)
     end

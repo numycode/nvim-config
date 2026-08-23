@@ -1297,6 +1297,38 @@ headless startup never opens the dashboard and which-key completes its normal in
 `VimEnter`. No screenshot was taken, so visual polish beyond alignment and glyph safety remains
 unverified.
 
+## Handoff: memory-aware Treesitter installs
+
+Added 2026-08-23. A 2 GB Debian VPS became extremely slow or unreachable while installing the
+Treesitter parser set. The pinned nvim-treesitter defaults to `MAX_JOBS = 100`, so all 26 requested
+parser pipelines could overlap their downloads, generation and native compilation. The kernel logs
+from that VPS were not inspected, so memory thrashing or OOM pressure is strongly suspected rather
+than conclusively proven.
+
+`config.parsers.ensure()` now passes nvim-treesitter's supported `max_jobs` option. Its default is
+adaptive: take the minimum of total memory, a positive constrained-memory value and currently
+available memory; budget one compiler per 2 GiB; then cap by `vim.uv.available_parallelism()` and 4.
+The result is always at least 1. `vim.uv.get_constrained_memory()` returned
+`18446744073709551615` locally despite documenting 0 for no constraint; taking the minimum with
+total memory makes that sentinel harmless. A validated positive integer `opts.max_jobs` can override
+the policy for controlled installs. The installer's existing two-pass parser completeness workaround
+and 15-minute timeout per pass are unchanged.
+
+Measured with isolated Neovim data rather than the already-installed parser set:
+
+- Stubbed limits selected 1 job for 2 GiB, 3 for 8 GiB total/7 GiB available, 2 under a 4 GiB
+  cgroup limit, and respected a 2-CPU cap. Explicit overrides reached nvim-treesitter; zero, negative
+  and fractional overrides were rejected before installation.
+- A real one-parser run downloaded and compiled Lua with `max_jobs = 1`, then produced a syntax tree
+  whose root was `chunk`.
+- A fresh real run installed all 26 wanted parsers with `max_jobs = 1`: pass one reported 26/26,
+  pass two remained 26/26, and both completed in 64.3 seconds total. The existing 15-minute budget
+  therefore has ample margin on this host even when installation is fully sequential.
+- `stylua --check init.lua lua/`, `git diff --check` and `nvim --headless -c 'qa'` passed.
+
+Still unverified: rerun the full bootstrap on the affected 2 GB VPS and confirm the machine remains
+responsive. No connection details for that host were available in this workspace.
+
 ## Style of work expected here
 
 Report what was measured, not what should follow from the code. Several bugs in this repo
