@@ -1,10 +1,12 @@
--- Set leader keys before loading plugins.
+-- Shortcuts are JetBrains-style (lua/config/actions.lua), so there are no leader
+-- menus. Plugins still read these, octo.nvim's buffers in particular.
 vim.g.mapleader = " "
 vim.g.maplocalleader = "\\"
 
 require("config.icons").setup()
 require("config.options")
 require("config.keymaps")
+require("config.actions").setup()
 require("config.autocmds")
 require("config.python")
 
@@ -32,7 +34,7 @@ require("lazy").setup({
   spec = {
     { import = "plugins" },
   },
-  install = { colorscheme = { "tokyonight-night", "habamax" } },
+  install = { colorscheme = { "jetbrains-dark", "habamax" } },
   -- No plugin here uses luarocks; skip the hererocks bootstrap.
   rocks = { enabled = false },
   checker = {

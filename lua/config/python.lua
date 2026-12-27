@@ -185,9 +185,4 @@ end, {
   desc = "Show and re-apply the detected Python interpreter",
 })
 
-vim.keymap.set("n", "<leader>cv", "<cmd>PythonVenv<CR>", {
-  desc = "Python interpreter",
-  silent = true,
-})
-
 return M

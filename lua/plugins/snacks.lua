@@ -193,266 +193,8 @@ return {
         },
       },
     },
-    keys = {
-      -- Top level
-      {
-        "<leader><space>",
-        function() Snacks.picker.smart() end,
-        desc = "Smart find files",
-      },
-      {
-        "<leader>/",
-        function() Snacks.picker.grep() end,
-        desc = "Grep project",
-      },
-      {
-        "<leader>,",
-        function() Snacks.picker.buffers() end,
-        desc = "Buffers",
-      },
-      {
-        "<leader>:",
-        function() Snacks.picker.command_history() end,
-        desc = "Command history",
-      },
-      {
-        "<leader>e",
-        -- Same handler as the tabline's project button, so mouse and keyboard agree.
-        function() _G.NvimTabline.toggle_explorer() end,
-        desc = "Toggle file explorer",
-      },
-      {
-        "<leader>n",
-        function() Snacks.notifier.show_history() end,
-        desc = "Notification history",
-      },
-
-      -- Find
-      {
-        "<leader>ff",
-        function() Snacks.picker.files() end,
-        desc = "Files",
-      },
-      {
-        "<leader>fr",
-        function() Snacks.picker.recent() end,
-        desc = "Recent files",
-      },
-      {
-        "<leader>fb",
-        function() Snacks.picker.buffers() end,
-        desc = "Buffers",
-      },
-      {
-        "<leader>fp",
-        function() Snacks.picker.projects() end,
-        desc = "Projects",
-      },
-      {
-        "<leader>fg",
-        function() Snacks.picker.git_files() end,
-        desc = "Git files",
-      },
-      {
-        "<leader>fc",
-        function() Snacks.picker.files({ cwd = vim.fn.stdpath("config") }) end,
-        desc = "Neovim config",
-      },
-      {
-        "<leader>fn",
-        function() vim.cmd("enew") end,
-        desc = "New file",
-      },
-
-      -- Search
-      {
-        "<leader>sg",
-        function() Snacks.picker.grep() end,
-        desc = "Grep project",
-      },
-      {
-        "<leader>sw",
-        function() Snacks.picker.grep_word() end,
-        desc = "Word or selection",
-        mode = { "n", "x" },
-      },
-      {
-        "<leader>sB",
-        function() Snacks.picker.grep_buffers() end,
-        desc = "Grep open buffers",
-      },
-      {
-        "<leader>sl",
-        function() Snacks.picker.lines() end,
-        desc = "Buffer lines",
-      },
-      {
-        "<leader>sd",
-        function() Snacks.picker.diagnostics() end,
-        desc = "Diagnostics (workspace)",
-      },
-      {
-        "<leader>sD",
-        function() Snacks.picker.diagnostics_buffer() end,
-        desc = "Diagnostics (buffer)",
-      },
-      {
-        "<leader>sk",
-        function() Snacks.picker.keymaps() end,
-        desc = "Keymaps",
-      },
-      {
-        "<leader>sh",
-        function() Snacks.picker.help() end,
-        desc = "Help pages",
-      },
-      {
-        "<leader>sm",
-        function() Snacks.picker.marks() end,
-        desc = "Marks",
-      },
-      {
-        "<leader>sj",
-        function() Snacks.picker.jumps() end,
-        desc = "Jumps",
-      },
-      {
-        "<leader>sq",
-        function() Snacks.picker.qflist() end,
-        desc = "Quickfix list",
-      },
-      {
-        "<leader>sR",
-        function() Snacks.picker.resume() end,
-        desc = "Resume last picker",
-      },
-      {
-        "<leader>su",
-        function() Snacks.picker.undo() end,
-        desc = "Undo history",
-      },
-      {
-        "<leader>sC",
-        function() Snacks.picker.commands() end,
-        desc = "Commands",
-      },
-      {
-        '<leader>s"',
-        function() Snacks.picker.registers() end,
-        desc = "Registers",
-      },
-      {
-        "<leader>s/",
-        function() Snacks.picker.search_history() end,
-        desc = "Search history",
-      },
-
-      -- Git. <leader>gg is Neogit's status buffer and <leader>gl its commit
-      -- graph (lua/plugins/git.lua); these are the fuzzy-search counterparts,
-      -- so lazygit sits on gz and the commit picker on gC.
-      {
-        "<leader>gz",
-        function() Snacks.lazygit() end,
-        desc = "LazyGit",
-      },
-      {
-        "<leader>gs",
-        function() Snacks.picker.git_status() end,
-        desc = "Jump to a changed file",
-      },
-      {
-        "<leader>gb",
-        function() Snacks.picker.git_branches() end,
-        desc = "Switch branch",
-      },
-      {
-        "<leader>gC",
-        function() Snacks.picker.git_log() end,
-        desc = "Search past commits",
-      },
-      {
-        "<leader>gL",
-        function() Snacks.picker.git_log_line() end,
-        desc = "Commits that touched this line",
-      },
-      {
-        "<leader>gS",
-        function() Snacks.picker.git_stash() end,
-        desc = "Stashes (changes set aside)",
-      },
-      {
-        "<leader>gB",
-        function() Snacks.gitbrowse() end,
-        desc = "Open this file on GitHub",
-        mode = { "n", "x" },
-      },
-
-      -- Terminal
-      {
-        "<leader>tt",
-        function() Snacks.terminal() end,
-        desc = "Terminal (float)",
-      },
-      {
-        "<C-/>",
-        function() Snacks.terminal() end,
-        desc = "Toggle terminal",
-        mode = { "n", "t" },
-      },
-      {
-        "<C-_>",
-        function() Snacks.terminal() end,
-        desc = "Toggle terminal (iTerm2)",
-        mode = { "n", "t" },
-      },
-
-      -- UI toggles
-      {
-        "<leader>uC",
-        function() Snacks.picker.colorschemes() end,
-        desc = "Colorschemes",
-      },
-
-      -- Buffers / files
-      {
-        "<leader>bd",
-        function() Snacks.bufdelete() end,
-        desc = "Delete buffer",
-      },
-      {
-        "<leader>bo",
-        function() Snacks.bufdelete.other() end,
-        desc = "Delete other buffers",
-      },
-
-      -- Reference navigation (snacks.words)
-      {
-        "]]",
-        function() Snacks.words.jump(vim.v.count1) end,
-        desc = "Next reference",
-        mode = { "n", "t" },
-      },
-      {
-        "[[",
-        function() Snacks.words.jump(-vim.v.count1) end,
-        desc = "Prev reference",
-        mode = { "n", "t" },
-      },
-    },
     init = function()
       local icon_group = vim.api.nvim_create_augroup("icon-mode-snacks", { clear = true })
-
-      vim.api.nvim_create_autocmd("FileType", {
-        group = icon_group,
-        pattern = "snacks_dashboard",
-        callback = function(event)
-          vim.keymap.set("n", "<leader>ui", toggle_dashboard_icons, {
-            buffer = event.buf,
-            silent = true,
-            desc = "Toggle UI icons",
-          })
-        end,
-      })
 
       vim.api.nvim_create_autocmd("User", {
         group = icon_group,
@@ -470,14 +212,6 @@ return {
           _G.dd = function(...) Snacks.debug.inspect(...) end
           _G.bt = function() Snacks.debug.backtrace() end
           vim.print = _G.dd
-
-          Snacks.toggle.option("wrap", { name = "Wrap" }):map("<leader>uw")
-          Snacks.toggle.option("relativenumber", { name = "Relative Number" }):map("<leader>ul")
-          Snacks.toggle.diagnostics():map("<leader>ud")
-          Snacks.toggle.treesitter():map("<leader>uT")
-          Snacks.toggle.inlay_hints():map("<leader>uh")
-          Snacks.toggle.indent():map("<leader>ug")
-          Snacks.toggle.dim():map("<leader>uD")
         end,
       })
     end,
@@ -492,6 +226,19 @@ return {
         severity = vim.deepcopy(resolved.formatters.severity),
       }
       picker_mode()
+
+      -- Click in the gutter for a breakpoint, or on a fold's first line to fold.
+      -- Upstream folds whichever block the clicked line happens to be inside.
+      require("snacks.statuscolumn").click_fold = function()
+        local pos = vim.fn.getmousepos()
+        vim.api.nvim_set_current_win(pos.winid)
+        vim.api.nvim_win_set_cursor(pos.winid, { pos.line, 0 })
+        if vim.fn.foldlevel(pos.line) > vim.fn.foldlevel(pos.line - 1) then
+          vim.cmd("normal! za")
+        elseif vim.bo.buftype == "" then
+          require("dap").toggle_breakpoint()
+        end
+      end
     end,
   },
 }

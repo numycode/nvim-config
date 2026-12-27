@@ -16,7 +16,7 @@ return {
     },
     opts = {
       -- The same picker as everything else, so the PR list behaves like
-      -- <leader>ff instead of introducing a second fuzzy-finder's keybindings.
+      -- the file finder instead of introducing a second fuzzy-finder's keybindings.
       picker = "snacks",
       enable_builtin = true,
       -- `true` checks the PR branch out into the working tree, which is shared
@@ -32,16 +32,6 @@ return {
         -- own would replace it inside review buffers and lose the fold column.
         use_statuscolumn = false,
       },
-    },
-    keys = {
-      { "<leader>gop", "<cmd>Octo pr list<CR>", desc = "Pull requests" },
-      { "<leader>goP", "<cmd>Octo pr search<CR>", desc = "Search pull requests" },
-      { "<leader>goc", "<cmd>Octo pr create<CR>", desc = "Create pull request" },
-      { "<leader>goi", "<cmd>Octo issue list<CR>", desc = "Issues" },
-      { "<leader>goI", "<cmd>Octo issue search<CR>", desc = "Search issues" },
-      { "<leader>gor", "<cmd>Octo review start<CR>", desc = "Start review" },
-      { "<leader>goR", "<cmd>Octo review resume<CR>", desc = "Resume review" },
-      { "<leader>gon", "<cmd>Octo notification list<CR>", desc = "Notifications" },
     },
   },
 }

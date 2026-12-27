@@ -1,8 +1,9 @@
 -- Backs the statusline's live-preview button. Kept in its own module because the
--- <leader>p keymaps in plugins/webpreview.lua drive the same toggle. Required in
+-- preview actions drive the same toggle. Required in
 -- lualine's `config` rather than here, for the reason gitbar_watch() is: this file
 -- is read during startup, and a bare `nvim` should pay for neither.
 local icons = require("config.icons")
+local actions = require("config.actions")
 local preview
 
 -- Custom-area highlights take literal colours rather than a highlight link, so pull
@@ -198,6 +199,16 @@ local function gitbar_watch()
   gitbar_refresh(true)
 end
 
+-- The tool window bar, JetBrains style: names along the bottom, click to toggle.
+local function tool_window_button(name)
+  return {
+    function() return name end,
+    on_click = function() actions.run("Window: " .. name) end,
+    -- A narrow terminal needs the room for the file name.
+    cond = function() return vim.o.columns >= 130 end,
+  }
+end
+
 return {
   {
     "nvim-tree/nvim-web-devicons",
@@ -222,9 +233,8 @@ return {
       sections = {
         lualine_a = { "mode" },
         lualine_b = {
-          -- Opens the Neogit status buffer -- the same thing <leader>gg does, as
-          -- a mouse target, so the git UI is reachable without knowing the
-          -- keymap. The statusline counterpart to the tabline's 󰉋 Files button,
+          -- Opens the Neogit status buffer, so the git UI is reachable without
+          -- knowing the shortcut. The statusline counterpart to the tabline's 󰉋 Files button,
           -- and nf-md-git to that button's nf-md-folder: both live in the
           -- U+F0000 material-design block this config draws its icons from.
           --
@@ -330,7 +340,7 @@ return {
           },
           filetype_label,
         },
-        lualine_y = { "progress" },
+        lualine_y = vim.tbl_map(tool_window_button, { "Run", "Debug", "Tests", "Problems", "Terminal" }),
         lualine_z = { "location" },
       },
       extensions = { "lazy", "man", "quickfix" },
@@ -353,22 +363,6 @@ return {
     event = "VeryLazy",
     dependencies = { "nvim-tree/nvim-web-devicons" },
     init = function()
-      -- Tabline click labels can only reach global functions (`:h statusline`), which
-      -- is why this hangs off `_G` rather than living in the spec. Neovim calls it as
-      -- (minwid, clicks, button, modifiers); none of that matters here.
-      _G.NvimTabline = {
-        toggle_explorer = function()
-          -- `Snacks.picker.get` filters out closed pickers, so a hit means it is open.
-          local explorer = Snacks.picker.get({ source = "explorer" })[1]
-
-          if explorer then
-            explorer:close()
-          else
-            Snacks.explorer()
-          end
-        end,
-      }
-
       -- Tabs would otherwise be drawn over the dashboard splash. lualine excludes it
       -- via `disabled_filetypes`; bufferline has no equivalent, and its own
       -- `toggle_bufferline` re-pins `showtabline` on every redraw, overriding anything
@@ -439,12 +433,9 @@ return {
         -- sidebar and draw the separator that lines up with the window split.
         custom_areas = {
           left = function()
-            local label = "  " .. icons.get("󰉋 ", "") .. "Files "
+            local label = "  " .. icons.get("󰉋 ", "") .. vim.fs.basename(vim.fn.getcwd()):gsub("%%", "%%%%") .. " "
             local areas = {
-              {
-                text = "%@v:lua.NvimTabline.toggle_explorer@" .. label .. "%X",
-                fg = hl_fg("Directory"),
-              },
+              { text = actions.button("Window: Project", label), fg = hl_fg("Directory"), bold = true },
             }
             local width = sidebar_width()
 
@@ -462,15 +453,18 @@ return {
 
             return areas
           end,
+          -- The run widget: which configuration, then run, debug and stop.
+          right = function()
+            local run = require("config.run")
+            return {
+              { text = actions.button("Run: Choose configuration", " " .. run.selected:gsub("%%", "%%%%") .. " ▾ ") },
+              { text = actions.button("Run: Run", " ▶ "), fg = hl_fg("DiagnosticOk") },
+              { text = actions.button("Run: Debug", " Debug "), fg = hl_fg("DiagnosticOk") },
+              { text = actions.button("Run: Stop", " ■ "), fg = hl_fg("DiagnosticError") },
+            }
+          end,
         },
       },
-    },
-    keys = {
-      { "<S-h>", "<cmd>BufferLineCyclePrev<CR>", desc = "Previous buffer" },
-      { "<S-l>", "<cmd>BufferLineCycleNext<CR>", desc = "Next buffer" },
-      { "<leader>bp", "<cmd>BufferLineTogglePin<CR>", desc = "Toggle pin" },
-      { "<leader>br", "<cmd>BufferLineCloseRight<CR>", desc = "Close buffers to the right" },
-      { "<leader>bl", "<cmd>BufferLineCloseLeft<CR>", desc = "Close buffers to the left" },
     },
   },
 
@@ -483,7 +477,7 @@ return {
       -- Dropbar's icon-disable path replaces its providers with blank tables,
       -- and upstream has no supported way to restore them at runtime. Keep the
       -- breadcrumbs font-safe in both modes rather than maintain plugin internals.
-      icons = { enable = false },
+      icons = { enable = false, ui = { bar = { separator = " › ", extends = "…" } } },
       bar = {
         -- Keep the winbar out of special buffers.
         --
@@ -509,13 +503,6 @@ return {
         end,
       },
     },
-    keys = {
-      {
-        "<leader>cp",
-        function() require("dropbar.api").pick() end,
-        desc = "Pick breadcrumb",
-      },
-    },
   },
 
   -- Sticky scroll: pin the enclosing function/class signature to the top.
@@ -527,16 +514,10 @@ return {
       multiline_threshold = 1,
       trim_scope = "outer",
     },
-    keys = {
-      {
-        "<leader>uc",
-        function() require("treesitter-context").toggle() end,
-        desc = "Toggle sticky context",
-      },
-    },
   },
 
-  -- Keymap discovery. This is what replaces JetBrains muscle memory.
+  -- Shows what can follow g, z, [, ] and Ctrl+W. IDE actions are found by name
+  -- instead, with Find Action.
   {
     "folke/which-key.nvim",
     event = "VeryLazy",
@@ -548,31 +529,9 @@ return {
       icons = { mappings = false },
       replace = { key = { which_key_label } },
       spec = {
-        { "<leader>b", group = "buffer" },
-        { "<leader>c", group = "code" },
-        { "<leader>f", group = "find" },
-        { "<leader>g", group = "git" },
-        { "<leader>gh", group = "changes in this file" },
-        { "<leader>go", group = "github" },
-        { "<leader>gx", group = "conflict" },
-        { "<leader>m", group = "multicursor" },
-        { "<leader>p", group = "preview" },
-        { "<leader>r", group = "refactor" },
-        { "<leader>s", group = "search" },
-        { "<leader>S", group = "session" },
-        { "<leader>t", group = "terminal" },
-        { "<leader>u", group = "ui toggles" },
-        { "<leader>x", group = "diagnostics" },
-        { "[", group = "prev" },
+        { "[", group = "previous" },
         { "]", group = "next" },
-        { "g", group = "goto" },
-      },
-    },
-    keys = {
-      {
-        "<leader>?",
-        function() require("which-key").show({ global = false }) end,
-        desc = "Buffer keymaps",
+        { "g", group = "go to" },
       },
     },
   },

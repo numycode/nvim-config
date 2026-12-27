@@ -1,5 +1,5 @@
 -- Shared state for the live preview: the statusline button in lua/plugins/ui.lua
--- and the <leader>p keymaps in lua/plugins/webpreview.lua both go through here,
+-- and the preview actions in lua/config/actions.lua both go through here,
 -- so "is it running" and "can this buffer be previewed" have one answer.
 local M = {}
 

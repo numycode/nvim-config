@@ -44,15 +44,18 @@ OpenCode-specific execution rules:
 
 ## What this is
 
-A hand-rolled Neovim IDE configuration — no distro base. lazy.nvim plus ~35 curated plugins,
-built for **Python** and **JavaScript**. The owner comes from JetBrains, so the bar is
+A hand-rolled Neovim IDE configuration, no distro base: lazy.nvim plus ~50 curated plugins, built
+for **Python**, **TypeScript** and **JavaScript**. The owner comes from JetBrains, so the bar is
 "an IDE's features are present and discoverable", not "a minimal vim setup".
 
-**TypeScript is deliberately not configured.** `ts_ls` is restricted to `javascript` and
-`javascriptreact` filetypes. Do not add TypeScript support without being asked.
+Rewritten 2026-12 at the owner's request ("rewrite and make my nvim config an ide"). Their choices,
+which supersede older text in this file:
 
-Also deliberately absent, by the owner's explicit decision: **DAP/debugging**, **test runners**
-(neotest), and **AI plugins**. Do not add them unprompted.
+- **JetBrains shortcuts, by OS**: the Windows/Linux keymap on Linux, the macOS one on a Mac with
+  Option standing in for Command. **There are no Space menus**; do not add leader mappings.
+- **New UI Dark** colors, plus a debugger, a test runner, run configurations and TypeScript, all of
+  which used to be deliberately absent.
+- **No AI plugins.** Do not add them unprompted.
 
 ## Hard requirements
 
@@ -70,21 +73,25 @@ treesitter is the binding constraint.
 
 ```
 install.sh              cross-platform installer; also curl-able (clones the repo itself)
-init.lua                leader keys, config.* requires, lazy.nvim bootstrap
+init.lua                config.* requires, lazy.nvim bootstrap
+colors/jetbrains-dark.lua  New UI Dark, painted through tokyonight
 lua/config/
   options.lua           vim.opt, folding, diagnostics presentation, provider disabling
-  keymaps.lua           plugin-independent keymaps only
+  actions.lua           EVERY IDE command and shortcut; also drives the palette, buttons, menu
+  run.lua               run configurations: what Run, Debug and Stop do
+  keymaps.lua           Vim-style motions and small fixes only
   autocmds.lua          yank highlight, cursor restore, LspAttach, mkdir-on-write,
                         dressing neogit's commit editor
-  git.lua               <leader>gc staged-gate + commit editor buttons + <leader>g? sheet
+  git.lua               commit staged-gate + commit editor buttons + "How do I commit?" sheet
   lsp.lua               capabilities() + on_attach() (buffer-local LSP keymaps)
   servers.lua           LSP servers + settings          <- also read by install.sh
   parsers.lua           treesitter parsers + ensure()   <- also read by install.sh
   tools.lua             Mason formatters/linters        <- also read by install.sh
   python.lua            venv auto-detection, :UvSync / :UvAdd / :UvRun / :RuffCheck
-  preview.lua           live-preview state shared by the Live button and <leader>p
+  preview.lua           live-preview state shared by the Live button and the Preview actions
   folder.lua            dashboard "Open folder": native dialog, :cd, session or explorer
 lua/plugins/            one file per concern; lazy.nvim specs
+tests/ide.lua           self-check for actions.lua and run.lua
 ```
 
 ### The three shared modules
@@ -97,6 +104,45 @@ installer will not know about it.
 ## Things that will bite you
 
 These were all found the hard way. Do not undo them.
+
+Entries written before the 2026-12 rewrite name Space shortcuts (`<leader>gc`, `<leader>po`, ...)
+that no longer exist. The behavior they describe still applies; the same command is now an action
+in `lua/config/actions.lua` ("Git: Commit", "Preview: Toggle live preview").
+
+**Modified function keys arrive as higher function keys.** Under `TERM=xterm-256color` Shift+F10 is
+delivered as `<F22>`, Ctrl+F8 as `<F32>`, Ctrl+Shift+F10 as `<F46>` and Alt+F12 as `<F60>`: Shift
+adds 12, Ctrl 24, Ctrl+Shift 36, Alt 48, Alt+Shift 60, up to F63. A terminal using the kitty
+protocol sends the literal chord instead, so `actions.terminal_key()` maps both.
+
+**`<C-M-m>` is `<M-CR>`.** Mapping Extract function to Ctrl+Alt+M, as JetBrains does, silently
+replaces Alt+Enter. It lives on Ctrl+Alt+F. `tests/ide.lua` compares keycodes to catch this kind
+of clash.
+
+**A mapped Ctrl-C still interrupts, and the interrupt discards fed keys.** A Copy action built on
+`nvim_feedkeys` copied nothing when a real 0x03 byte arrived; `normal! "+y` works.
+
+**A snacks picker query of the form `word:` is a field search.** Opening the action palette with
+the query `Git: ` filtered on a field called Git and matched everything. `actions.palette(category)`
+filters the items instead.
+
+**refactoring.nvim needs `lewis6991/async.nvim`, which it does not declare**, and its old
+`.refactor()` entry point is gone at the pinned commit. Without the dependency every refactoring
+failed on require.
+
+**A Lua coroutine of your own around neotest hangs it.** A probe that called `neotest.run.run()`
+from inside `coroutine.wrap` never returned and froze the editor; the same action from the keyboard
+debugged the test normally. Drive neotest with `nvim_input`.
+
+**Debugging a Vitest test is slow to stop.** Vitest runs tests in a forked worker, so the breakpoint
+belongs to the third js-debug session. Measured at up to ten seconds in a small container; a probe
+that waited less looked like a broken adapter.
+
+**"cannot read package.json" is upstream noise** from neotest-vitest, printed for JavaScript tests when
+the working directory itself has no package.json.
+
+**Cold-starting several Neovims at once crashed bufferline once** ("index a boolean value" from its
+lazy.lua, 1 of 5 parallel first starts; 8 of 8 later starts were clean). A race on the shared
+bytecode cache would explain it, but that is not proven.
 
 **LSP is lazy-loaded on `BufReadPre`.** This keeps bare `nvim` at ~96ms. The consequence:
 a headless run with no file open never loads `mason-lspconfig`, so Mason installs nothing.
@@ -177,16 +223,11 @@ explorer sidebar: it would be shoved 41 columns right the moment the sidebar ope
 under the pointer that just clicked it. The custom area does the offset's job instead — button,
 padding to the sidebar width, then a `│` on the split column.
 
-**`<leader>e` cannot close the explorer from inside it.** The mapping and the tabline button
-share `_G.NvimTabline.toggle_explorer`, but once the sidebar has focus the picker's input is in
-insert mode and swallows the keys — `<Space>e` types a space there. Toggle from the editor
-window, use `q` inside the sidebar, or click the button, which works from anywhere.
-
 **Only `custom_areas` can hold a clickable label.** Their text is concatenated into the tabline
 verbatim and measured with `nvim_eval_statusline`, so `%@v:lua.Fn@…%X` survives and is sized
 correctly. An `offsets` entry cannot: `get_section_text` measures with `nvim_strwidth`, which
 counts the `%` escapes as visible characters and corrupts the layout. Click labels also only
-reach global functions, hence `_G.NvimTabline`.
+reach global functions, hence `_G.NvimIde.click`.
 
 **git-conflict's `:GitConflictChoose*` and `:GitConflict{Next,Prev}Conflict` commands are
 broken upstream.** `set_commands()` creates them with a `<Plug>` *string* as the body
@@ -323,7 +364,7 @@ compound, both measured on Fedora x86_64:
 `livepreview.serverObj` and drop the augroup, which is what lets the next start succeed. Clearing
 `serverObj` also defuses the plugin's own `VimLeavePre` handler, which bails out early when it is
 nil instead of throwing on the way out (that throw is what leaves a hit-enter prompt on quit).
-Keep `<leader>po`/`<leader>px` pointed at `config.preview`, not at the raw commands.
+Keep the Preview actions pointed at `config.preview`, not at the raw commands.
 
 Verified by controlled A/B, not by reading: with the deletion, `close` fails and the restart
 fails; in the identical run *without* it, both succeed. And recovery is proven from the wire —
@@ -633,19 +674,16 @@ because their output fits the pipe buffer, so nothing blocks and no SIGPIPE is r
   `~/.local/share/nvim/mason/bin/stylua init.lua lua/` unless you installed it separately.
 - **Shell**: `install.sh` must stay `shellcheck -S style` clean. `shellcheck` is not installed
   by anything here; `brew install shellcheck` (~70MB) or run it in a container.
-- **Keymaps**: plugin keymaps live with their plugin spec (`keys = {}`); only
-  plugin-independent ones go in `lua/config/keymaps.lua`. Every mapping needs a `desc` —
-  which-key is the discovery mechanism and the JetBrains-muscle-memory replacement.
-- **User-facing text spells keys out**: "press Ctrl-S", "Space, g, c" — never `<C-s>` or
-  `<leader>gc`. Vim notation belongs in `desc` strings, where which-key renders the literal
+- **Commands and shortcuts**: every IDE command is a row in `lua/config/actions.lua`, named
+  "Category: Title", with optional `keys` (both systems), `linux` and `mac` shortcuts. Plugin specs
+  carry no `keys` for these; plugins load when the action requires them. A command that a terminal
+  may not be able to send needs no shortcut, since Search Everywhere (Space Space), `:Action` and the
+  mouse all reach it. `keymaps.lua` is for Vim-style motions. Run `tests/ide.lua` after any change,
+  and update the README tables.
+- **User-facing text spells keys out**: "press Ctrl-S" — never `<C-s>`. Vim notation belongs in `desc` strings, where which-key renders the literal
   keys beside it, and nowhere else: not in winbars, floats, prompts or hint lines. The owner
   came from JetBrains and does not read the notation; see "Spell keys out in prose" above for
-  the measurement that established this. Expand `<leader>` to "Space" the first time a
-  walkthrough uses it.
-- **Leader groups**: `f` find, `s` search, `c` code, `g` git (`gh` hunks, `go` github,
-  `gx` conflicts, `g?` the plain-English walkthrough), `x` diagnostics,
-  `u` UI toggles, `b` buffer, `S` session, `t` terminal, `m` multicursor, `r` refactor,
-  `p` preview (live server for HTML/Markdown/SVG/AsciiDoc).
+  the measurement that established this.
 - **Lockfile**: `lazy-lock.json` is committed. `install.sh` runs `:Lazy restore`, never
   `sync` — `sync` updates everything and rewrites the lockfile.
   **`restore` does not restore in a run that also installs something.** Measured on Fedora:
@@ -666,6 +704,15 @@ Config loads cleanly (must print nothing):
 ```sh
 nvim --headless -c 'qa'
 ```
+
+Shortcuts are unique in every mode on both systems, and run configurations resolve (must print
+`ide: OK`):
+
+```sh
+nvim --headless -c 'luafile tests/ide.lua'
+```
+
+`NVIM_KEYMAP=mac` or `linux` starts either keymap on any machine.
 
 Functional check — do this rather than trusting that a plugin loaded:
 
@@ -756,16 +803,15 @@ require("config.git").commit()
 Pre-queuing the key with no delay does not work either — `confirm` is not up yet to consume it.
 And remember `confirm` answers to the **accelerator letter**, not a digit.
 
-**Auditing keymaps needs a buffer that would actually have them.** `<leader>g?` claims 13
+**Auditing keymaps needs a buffer that would actually have them.** The git cheat sheet names
 keys, and a cheat sheet that names a key which does not exist is worse than no cheat sheet — so
-assert them. But gitsigns sets `<leader>ghs`, `<leader>ghp`, `<leader>ghr`, `]h` and `[h`
-buffer-locally from `on_attach`, so a `maparg` sweep in a scratch buffer reports **5 missing**
-and looks like five broken mappings. Open a tracked file first and wait for the attach:
+assert them. But gitsigns sets `]h` and `[h` buffer-locally from `on_attach`, so a `maparg` sweep
+in a scratch buffer reports them missing and looks like broken mappings. Open a tracked file first and wait for the attach:
 
 ```sh
 nvim --headless init.lua -c 'lua
   vim.wait(8000, function() return vim.fn.maparg("]h", "n", false, true).buffer == 1 end, 200)
-  for _, k in ipairs({ "<leader>ghs", "]h", "[h" }) do
+  for _, k in ipairs({ "]h", "[h" }) do
     local m = vim.fn.maparg(k, "n", false, true)
     print(k .. " " .. tostring(type(m) == "table" and next(m) ~= nil))
   end' -c 'qa'
@@ -1328,6 +1374,28 @@ Measured with isolated Neovim data rather than the already-installed parser set:
 
 Still unverified: rerun the full bootstrap on the affected 2 GB VPS and confirm the machine remains
 responsive. No connection details for that host were available in this workspace.
+
+## Handoff: the IDE rewrite
+
+Measured 2026-12 in a Debian container with Neovim 0.12.4 under a Python-driven pty. Debug adapters
+were installed from PyPI and GitHub, because the Mason registry was unreachable there.
+
+| Claim | How it was established |
+| --- | --- |
+| Run | Shift+F10 ran `app.py` with the project's `.venv`; running again replaced the task; templates listed "Current file", `uv run serve` and npm scripts |
+| Debug Python and TypeScript | breakpoint hit, stepped, inline values shown, session ended |
+| Tests | pytest nearest and file, Vitest nearest and file; Debug nearest stopped at a breakpoint in both |
+| Editing, navigation, git, mouse | each shortcut or click driven and its effect on the buffer or window asserted |
+| Mac keymap | `NVIM_KEYMAP=mac`: Ctrl+R ran a file, Option+Shift+A opened the palette. The rest is only covered by `tests/ide.lua` |
+| Parsers | 28/28 wanted |
+| Startup | headless medians of 8: 24.9 → 26.8 ms bare, 111 → 118 ms with a Python file |
+
+### Still unverified
+
+- Mason installing `debugpy` and `js-debug-adapter`, and a full `install.sh` run with them.
+- Shortcuts on a real Mac, or in any real terminal rather than emulated key codes.
+- Jest, and Chrome debugging.
+- The palette's hex values, which were written from memory and not compared with JetBrains.
 
 ## Style of work expected here
 

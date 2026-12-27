@@ -2,6 +2,16 @@
 -- Kept in its own module so install.sh can enumerate them and pre-install the
 -- matching Mason packages during setup, rather than leaving the first real edit
 -- to download them.
+local ts_inlay_hints = {
+  includeInlayEnumMemberValueHints = true,
+  includeInlayFunctionLikeReturnTypeHints = true,
+  includeInlayFunctionParameterTypeHints = true,
+  includeInlayParameterNameHints = "all",
+  includeInlayParameterNameHintsWhenArgumentMatchesName = false,
+  includeInlayPropertyDeclarationTypeHints = true,
+  includeInlayVariableTypeHints = true,
+}
+
 return {
   bashls = {},
   cssls = {},
@@ -13,24 +23,13 @@ return {
   taplo = {},
   -- Emmet abbreviation expansion (div.foo>ul>li*3) in markup and JSX.
   emmet_language_server = {
-    filetypes = { "html", "css", "scss", "javascriptreact" },
+    filetypes = { "html", "css", "scss", "javascriptreact", "typescriptreact" },
   },
-  -- Named "ts_ls" but it is also *the* language server for plain JavaScript.
-  -- Restricted to JS filetypes so it never attaches to TypeScript.
+  -- JavaScript and TypeScript, JSX included.
   ts_ls = {
-    filetypes = { "javascript", "javascriptreact" },
     settings = {
-      javascript = {
-        inlayHints = {
-          includeInlayEnumMemberValueHints = true,
-          includeInlayFunctionLikeReturnTypeHints = true,
-          includeInlayFunctionParameterTypeHints = true,
-          includeInlayParameterNameHints = "all",
-          includeInlayParameterNameHintsWhenArgumentMatchesName = false,
-          includeInlayPropertyDeclarationTypeHints = true,
-          includeInlayVariableTypeHints = true,
-        },
-      },
+      javascript = { inlayHints = ts_inlay_hints },
+      typescript = { inlayHints = ts_inlay_hints },
     },
   },
   lua_ls = {

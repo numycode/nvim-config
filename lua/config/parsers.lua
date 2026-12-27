@@ -32,6 +32,8 @@ M.parsers = {
   "scss",
   "sql",
   "toml",
+  "tsx",
+  "typescript",
   "vim",
   "vimdoc",
   "xml",
@@ -59,6 +61,8 @@ M.filetypes = {
   "sh",
   "sql",
   "toml",
+  "typescript",
+  "typescriptreact",
   "vim",
   "vimdoc",
   "xml",
@@ -146,7 +150,7 @@ function M.ensure(opts)
   -- for the whole budget, and a retry loop with stall detection measured
   -- *worse*, 3/26, because it cuts into compiles that were still progressing.
   -- So report the shortfall honestly; install.sh calls ensure() twice, which is
-  -- what actually gets all 26 in place.
+  -- what actually gets all of them in place.
   local done, err = pcall(function()
     local handle = nts.install(missing_parsers(), { max_jobs = max_jobs })
     if opts.timeout_ms and handle and handle.wait then

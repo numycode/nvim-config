@@ -1,5 +1,5 @@
 -- Git commands that need more than a keymap can express. Loaded on demand from
--- lua/plugins/git.lua's keys and from the commit-editor autocmd in
+-- lua/config/actions.lua and from the commit-editor autocmd in
 -- lua/config/autocmds.lua -- never at startup.
 local M = {}
 
@@ -88,7 +88,7 @@ function M.open_commit_editor()
   vim.cmd("Neogit commit")
 end
 
---- <leader>gc. Commit, without the two dead ends neogit leaves you in.
+--- Commit, without the two dead ends neogit leaves you in.
 ---
 --- neogit's own commit action (popups/commit/actions.lua:108-115) warns
 --- "No changes to commit." and stops when nothing is staged -- uniquely among
@@ -135,13 +135,13 @@ function M.commit()
 end
 
 -- Click targets for the commit editor's winbar. A click label can only reach a
--- global function -- same constraint as _G.NvimTabline in lua/plugins/ui.lua.
+-- global function -- same constraint as _G.NvimIde in lua/config/actions.lua.
 _G.NvimCommit = {
   submit = function() vim.api.nvim_feedkeys(vim.keycode("ZZ"), "m", false) end,
   cancel = function() M.cancel() end,
 }
 
---- The `q` / <leader>q / [Cancel] question.
+--- The `q` / [Cancel] question.
 ---
 --- Neogit's own `q` asks "Save changes?" with **Yes** as the default
 --- (editor/init.lua:192-206 through lib/input.lua:10-16), and Yes makes the
@@ -191,25 +191,24 @@ function M.dress_commit_editor(buf, win)
     "%#Comment#    …or click either button. Ctrl-S commits.",
   })
 
-  for _, lhs in ipairs({ "q", "<leader>q" }) do
-    vim.keymap.set("n", lhs, M.cancel, {
-      buffer = buf,
-      silent = true,
-      desc = "Commit / discard / keep editing",
-    })
-  end
+  vim.keymap.set("n", "q", M.cancel, {
+    buffer = buf,
+    silent = true,
+    desc = "Commit / discard / keep editing",
+  })
 end
 
---- <leader>g?. which-key answers "what keys exist"; nothing answered "in what
---- order", which is the actual question when git is unfamiliar.
+--- which-key answers "what keys exist"; nothing answered "in what order", which
+--- is the actual question when git is unfamiliar.
 function M.cheatsheet()
+  local key = require("config.actions").shortcut
+  local palette = key("Search: Find action")
+
   Snacks.win({
     text = {
       "# Committing, start to finish",
       "",
-      "`<leader>` is the **Space** bar. So `<leader>gc` means: Space, g, c.",
-      "",
-      "1. `<leader>gc`  -- commit.",
+      "1. Press **" .. key("Git: Commit") .. "**.",
       "   If you have not marked anything yet it offers to take everything,",
       "   which is usually what you want.",
       "",
@@ -221,31 +220,28 @@ function M.cheatsheet()
       "   at the top of the box. `q` asks before doing anything, so it is safe",
       "   to press if you change your mind.",
       "",
-      "4. `<leader>gP`  -- push it. `<leader>gp` pulls.",
+      "4. **" .. key("Git: Push") .. "** pushes it. **" .. key("Git: Pull") .. "** pulls.",
       "",
       "# When you want to choose what goes in",
       "",
-      "`<leader>gg` opens the git panel. Its first line lists its own keys:",
+      "**" .. key("Window: Git") .. "** opens the git panel. Its first line lists its own keys:",
       "",
-      "  `<Tab>`  open a file up and see the change",
-      "  `s`      stage -- mark this for the next commit",
-      "  `u`      unstage -- take it back out",
-      "  `x`      discard -- throw the change away",
-      "  `c`      commit menu (amend, fixup, squash live here)",
-      "  `?`      every key the panel has",
+      "  `Tab`  open a file up and see the change",
+      "  `s`    stage -- mark this for the next commit",
+      "  `u`    unstage -- take it back out",
+      "  `x`    discard -- throw the change away",
+      "  `c`    commit menu (amend, fixup, squash live here)",
+      "  `?`    every key the panel has",
       "",
       "# Without opening anything",
       "",
-      "  `]h` / `[h`   jump between changes in this file",
-      "  `<leader>ghs` stage just the change under the cursor",
-      "  `<leader>ghp` preview it first",
-      "  `<leader>ghr` throw it away",
-      "  `<leader>gd`  review every change side by side",
+      "  `]h` / `[h`  jump between changes in this file",
+      "  **" .. key("Git: Discard this change") .. "**  throw away the change under the cursor",
       "",
-      "# Escape hatches",
+      "# Everything else",
       "",
-      "  `<leader>gz`  lazygit, if you would rather drive a terminal UI",
-      "  `<leader>gl`  history, as a graph",
+      "  **" .. key("Git: Menu") .. "** lists every git action by name: history, branches,",
+      "  stashes, conflicts. So does **" .. palette .. "**, then typing `git`.",
     },
     -- `bo.filetype`, not the `ft` option: snacks sets the scratch buffer's
     -- filetype to "snacks_win" first, and `ft` documents itself as not

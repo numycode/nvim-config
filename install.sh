@@ -641,7 +641,7 @@ install_gh_from_release() {
   INSTALLED+=("gh ${tag} (upstream release)")
 }
 
-# Required, not optional: octo.nvim drives the whole <leader>go namespace through
+# Required, not optional: octo.nvim drives every "GitHub:" action through
 # this binary. Debian bookworm does not package it, so the upstream release is
 # the fallback -- same shape as lazygit above.
 ensure_gh() {
@@ -657,11 +657,11 @@ ensure_gh() {
 }
 
 # Installed but signed out is the state that looks like a broken config: every
-# <leader>go key fails at the point of use with a gh error. Say so here instead.
+# GitHub action fails at the point of use with a gh error. Say so here instead.
 check_gh_auth() {
   $CHECK_ONLY && return 0
   gh auth status >/dev/null 2>&1 && return 0
-  warn "gh is not authenticated; run 'gh auth login' to enable <leader>go"
+  warn "gh is not authenticated; run 'gh auth login' to enable the GitHub actions"
 }
 
 ensure_uv() {
