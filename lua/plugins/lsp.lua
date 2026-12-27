@@ -49,6 +49,7 @@ return {
 
       require("mason-lspconfig").setup(opts)
       vim.lsp.enable(vim.tbl_keys(servers))
+      require("config.languages").setup()
     end,
   },
 }

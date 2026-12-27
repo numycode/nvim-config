@@ -31,6 +31,7 @@ return {
       "mason-org/mason.nvim",
       "igorlfs/nvim-dap-view",
       "stevearc/overseer.nvim",
+      "jay-babu/mason-nvim-dap.nvim",
     },
     config = function()
       local dap = require("dap")
@@ -101,6 +102,14 @@ return {
           },
         }
       end
+
+      -- Every other debugger Mason has installed, see config/languages.lua.
+      require("mason-nvim-dap").setup({
+        handlers = {
+          function(config) require("mason-nvim-dap").default_setup(config) end,
+          python = function() end, -- set up above
+        },
+      })
 
       for name, sign in pairs({
         DapBreakpoint = { text = "●", texthl = "DiagnosticError" },

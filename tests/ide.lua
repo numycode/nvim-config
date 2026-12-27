@@ -67,8 +67,18 @@ local ok, err = xpcall(function()
   vim.fn.writefile({ "" }, file)
   vim.cmd.edit(file)
   equal(run.command(0), { "node", vim.api.nvim_buf_get_name(0) }, "javascript command")
+  vim.bo.filetype = "go"
+  equal(run.command(0), { "go", "run", vim.api.nvim_buf_get_name(0) }, "go command")
   vim.bo.filetype = "text"
   equal(run.command(0), nil, "no runner for text")
+
+  require("lazy").load({ plugins = { "mason-lspconfig.nvim", "nvim-dap" } })
+  local languages = require("config.languages")
+  equal(languages.servers("go"), { "gopls" }, "go servers")
+  equal(languages.servers("rust"), { "rust_analyzer" }, "rust servers")
+  equal(languages.servers("text"), {}, "plain text needs no server")
+  equal(languages.debugger("rust"), "codelldb", "rust debugger")
+  equal(languages.debugger("go"), "delve", "go debugger")
 end, debug.traceback)
 
 io.stdout:write(ok and "ide: OK\n" or ("ide: FAILED " .. err .. "\n"))

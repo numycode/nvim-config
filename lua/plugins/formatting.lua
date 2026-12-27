@@ -4,13 +4,14 @@ return {
     event = { "BufWritePre" },
     cmd = { "ConformInfo", "FormatDisable", "FormatEnable" },
     opts = {
+      default_format_opts = { lsp_format = "fallback" },
       format_on_save = function(bufnr)
         -- Honour the FormatDisable/FormatEnable commands and the toggle action.
         if vim.g.disable_autoformat or vim.b[bufnr].disable_autoformat then
           return nil
         end
 
-        return { timeout_ms = 1000, lsp_format = "fallback" }
+        return { timeout_ms = 1000 }
       end,
       formatters_by_ft = {
         css = { "prettierd" },
@@ -28,7 +29,9 @@ return {
         typescript = { "prettierd" },
         typescriptreact = { "prettierd" },
         yaml = { "prettierd" },
-        ["_"] = { "trim_whitespace" },
+        -- "prefer", or trimming would count as a formatter and the fallback to the
+        -- language server would never happen.
+        ["_"] = { "trim_whitespace", lsp_format = "prefer" },
       },
     },
     config = function(_, opts)

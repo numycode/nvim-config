@@ -281,7 +281,7 @@ M.list = {
     mac = "<M-p>",
     mode = { "n", "i" },
   },
-  { "Code: Reformat", call("conform", "format", { async = true, lsp_format = "fallback" }), keys = "<C-M-l>" },
+  { "Code: Reformat", call("conform", "format", { async = true }), keys = "<C-M-l>" },
   { "Code: Optimize imports", optimize_imports, keys = "<C-M-o>" },
   { "Code: Problem details", vim.diagnostic.open_float },
   {
@@ -292,6 +292,7 @@ M.list = {
     "Code: Swap parameter with previous",
     function() require("nvim-treesitter-textobjects.swap").swap_previous("@parameter.inner") end,
   },
+  { "Code: Install language support", call("config.languages", "install") },
   { "Code: Python interpreter", cmd("PythonVenv") },
   { "Code: Python sync dependencies (uv)", cmd("UvSync") },
   { "Code: Python inspect project (Ruff)", cmd("RuffCheck") },

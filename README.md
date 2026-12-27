@@ -6,7 +6,8 @@ base, just [lazy.nvim](https://github.com/folke/lazy.nvim) and a curated plugin 
 
 Primary languages: **Python** (basedpyright, ruff, uv, debugpy, pytest), **TypeScript and
 JavaScript** (ts_ls, eslint, prettier, js-debug, Jest, Vitest). Also covers Lua, Bash,
-HTML/CSS/SCSS, JSON, YAML, TOML, Markdown, SQL and XML.
+HTML/CSS/SCSS, JSON, YAML, TOML, Markdown, SQL and XML. Everything else installs on demand, as in
+VS Code: see [Other languages](#other-languages).
 
 New here? Press **Space** twice and type what you want to do. That one box finds files, symbols
 and every command, with its shortcut beside it.
@@ -169,6 +170,7 @@ colors/
 lua/config/
   options.lua             vim.opt, folding, diagnostics presentation
   actions.lua             every IDE command and its shortcut, in one table
+  languages.lua           every other language, installed on demand
   run.lua                 run configurations: what Run, Debug and Stop do
   keymaps.lua             Vim-style motions and small fixes
   autocmds.lua            yank highlight, cursor restore, LspAttach, mkdir-on-write
@@ -424,6 +426,21 @@ entry there too.
 **Test.** pytest, unittest, Jest and Vitest. Run nearest runs the test under the cursor; the Tests
 window shows the tree.
 
+## Other languages
+
+Open a Go, Rust, C++ or Kotlin file and a message says that support is available. Press Space twice
+and run **Code: Install language support**. It installs what is missing for that language: the
+language server, the syntax parser and the debugger. From then on it starts by itself. Where there
+is no obvious choice of language server, it asks.
+
+- Anything [Mason](https://github.com/mason-org/mason.nvim) has a server for works, which is most
+  languages. Uninstall one from `:Mason`.
+- You still need the language's own toolchain. Installing Go support, for one, runs `go`.
+- "Current file" can run C, C++, Dart, Elixir, Go, Java, Julia, Perl, PHP, R, Ruby, Swift and Zig.
+  Rust runs through the cargo entries in the configuration list.
+- Debuggers exist for C, C++, Rust, Swift, Zig, Go, C#, F#, PHP, Kotlin, Dart, Haskell and Bash.
+- The Tests window stays Python, Jest and Vitest only.
+
 ## Git, by task
 
 The git UI is [Neogit](https://github.com/NeogitOrg/neogit), a panel where you stage and commit.
@@ -509,8 +526,8 @@ against a Hackatime backend.
 - **Inlay hints** are on by default where the server supports it. Python uses
   **basedpyright** rather than pyright precisely because pyright does not implement
   `textDocument/inlayHint`. Toggle them with **View: Toggle inlay hints**.
-- **Only the servers listed in `lua/config/servers.lua` run.** `automatic_enable` is off, so a
-  server left installed in Mason after you remove it from that table will not attach.
+- **For the primary languages, only the servers listed in `lua/config/servers.lua` run.** For any
+  other language, whatever Mason has installed runs.
 - **Remote provider hosts are disabled** (`python3`, `perl`, `ruby`, `node`). Nothing here uses
   them, and probing the python3 provider cost ~160 ms on the first Python buffer. Re-enable by
   deleting the `loaded_*_provider` lines in `lua/config/options.lua` if you add a plugin that

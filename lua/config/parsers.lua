@@ -161,4 +161,24 @@ function M.ensure(opts)
   return report((not done) and tostring(err) or nil)
 end
 
+--- Install the parser for a language outside the list above.
+---@param filetype string
+---@param on_done fun()
+---@return boolean started false when it is already there, or none exists
+function M.add(filetype, on_done)
+  local config = require("nvim-treesitter.config")
+  local lang = vim.treesitter.language.get_lang(filetype)
+
+  if
+    not vim.list_contains(config.get_available(), lang)
+    or vim.list_contains(config.get_installed("parsers"), lang)
+    or not ensure_cli()
+  then
+    return false
+  end
+
+  require("nvim-treesitter").install({ lang }):await(vim.schedule_wrap(on_done))
+  return true
+end
+
 return M

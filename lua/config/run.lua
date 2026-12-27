@@ -13,6 +13,18 @@ M.selected = CURRENT_FILE
 local function node(file) return { "node", file } end
 local function bash(file) return { "bash", file } end
 
+--- `program ... file`, for interpreters and for toolchains that run one file.
+local function with(...)
+  local command = { ... }
+  return function(file) return vim.list_extend(vim.deepcopy(command), { file }) end
+end
+
+local function compile(compiler)
+  return function(file)
+    return { "sh", "-c", compiler .. ' -g "$1" -o "$2" && exec "$2"', "sh", file, vim.fn.tempname() }
+  end
+end
+
 local runners = {
   python = function(file, buf)
     local python = require("config.python").detect_venv(buf)
@@ -28,6 +40,20 @@ local runners = {
   typescript = node, -- Node 22.18+ runs TypeScript directly
   sh = bash,
   bash = bash,
+  -- Rust is missing on purpose: Overseer offers cargo's own commands.
+  c = compile("cc"),
+  cpp = compile("c++"),
+  dart = with("dart", "run"),
+  elixir = with("elixir"),
+  go = with("go", "run"),
+  java = with("java"),
+  julia = with("julia"),
+  perl = with("perl"),
+  php = with("php"),
+  r = with("Rscript"),
+  ruby = with("ruby"),
+  swift = with("swift"),
+  zig = with("zig", "run"),
   lua = function(file) return { vim.v.progpath, "-l", file } end,
 }
 

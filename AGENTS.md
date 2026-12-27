@@ -55,6 +55,8 @@ which supersede older text in this file:
   Option standing in for Command. **There are no Space menus**; do not add leader mappings.
 - **New UI Dark** colors, plus a debugger, a test runner, run configurations and TypeScript, all of
   which used to be deliberately absent.
+- **Works with every language, like VS Code**: anything outside `servers.lua` installs on demand
+  through `lua/config/languages.lua`.
 - **No AI plugins.** Do not add them unprompted.
 
 ## Hard requirements
@@ -78,6 +80,7 @@ colors/jetbrains-dark.lua  New UI Dark, painted through tokyonight
 lua/config/
   options.lua           vim.opt, folding, diagnostics presentation, provider disabling
   actions.lua           EVERY IDE command and shortcut; also drives the palette, buttons, menu
+  languages.lua         every language not in servers.lua: offer, install, enable
   run.lua               run configurations: what Run, Debug and Stop do
   keymaps.lua           Vim-style motions and small fixes only
   autocmds.lua          yank highlight, cursor restore, LspAttach, mkdir-on-write,
@@ -136,6 +139,11 @@ debugged the test normally. Drive neotest with `nvim_input`.
 **Debugging a Vitest test is slow to stop.** Vitest runs tests in a forked worker, so the breakpoint
 belongs to the third js-debug session. Measured at up to ten seconds in a small container; a probe
 that waited less looked like a broken adapter.
+
+**Conform's `["_"]` entry blocks formatting through the language server.** `trim_whitespace` counts
+as a formatter, so `lsp_format = "fallback"` never falls back. The entry carries
+`lsp_format = "prefer"`, and the fallback default lives in `default_format_opts`, because an option
+passed in the `format()` call would override it.
 
 **"cannot read package.json" is upstream noise** from neotest-vitest, printed for JavaScript tests when
 the working directory itself has no package.json.
@@ -209,7 +217,9 @@ which need basedpyright.
 
 **`mason-lspconfig` has `automatic_enable = false`.** It otherwise attaches every server
 installed in Mason, so removing one from `servers.lua` would not stop it running. Servers are
-enabled explicitly via `vim.lsp.enable()`.
+enabled explicitly via `vim.lsp.enable()`. The exception is `languages.lua`: for a filetype that no
+server in `servers.lua` covers, whatever Mason has installed is enabled, so installing a language
+needs no list to be kept.
 
 **`showtabline` belongs to us, not to bufferline.** `auto_toggle_bufferline = false` is set in
 `ui.lua` because bufferline's `toggle_bufferline()` runs on *every* tabline redraw and re-pins
@@ -1390,8 +1400,20 @@ were installed from PyPI and GitHub, because the Mason registry was unreachable 
 | Parsers | 28/28 wanted |
 | Startup | headless medians of 8: 24.9 → 26.8 ms bare, 111 → 118 ms with a Python file |
 
+Languages on demand, measured against a pinned copy of the Mason registry from GitHub:
+
+| Claim | How it was established |
+| --- | --- |
+| Install | "Install language support" in a C file installed clangd and codelldb, and clangd attached without a restart. In a Go file it installed delve and the parser; gopls was installed separately through Mason, because the probe quit mid-build |
+| Next session | clangd and gopls attached by themselves |
+| Run and debug | C and Go files ran, and stopped at a breakpoint |
+| Format on save | gopls reformatted a Go file; Python and plain text unchanged from before |
+| Offer | a Rust file with nothing installed showed the message once |
+| No registry | reports that the list could not be downloaded, installs nothing |
+
 ### Still unverified
 
+- Any on-demand language other than C and Go.
 - Mason installing `debugpy` and `js-debug-adapter`, and a full `install.sh` run with them.
 - Shortcuts on a real Mac, or in any real terminal rather than emulated key codes.
 - Jest, and Chrome debugging.
