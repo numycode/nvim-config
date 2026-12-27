@@ -83,9 +83,8 @@ lua/config/
   languages.lua         every language not in servers.lua: offer, install, enable
   run.lua               run configurations: what Run, Debug and Stop do
   keymaps.lua           Vim-style motions and small fixes only
-  autocmds.lua          yank highlight, cursor restore, LspAttach, mkdir-on-write,
-                        dressing neogit's commit editor
-  git.lua               commit staged-gate + commit editor buttons + "How do I commit?" sheet
+  autocmds.lua          yank highlight, cursor restore, LspAttach, mkdir-on-write
+  git.lua               the whole git flow: Commit window, push, pull, branches, conflicts
   lsp.lua               capabilities() + on_attach() (buffer-local LSP keymaps)
   servers.lua           LSP servers + settings          <- also read by install.sh
   parsers.lua           treesitter parsers + ensure()   <- also read by install.sh
@@ -239,26 +238,19 @@ correctly. An `offsets` entry cannot: `get_section_text` measures with `nvim_str
 counts the `%` escapes as visible characters and corrupts the layout. Click labels also only
 reach global functions, hence `_G.NvimIde.click`.
 
-**git-conflict's `:GitConflictChoose*` and `:GitConflict{Next,Prev}Conflict` commands are
-broken upstream.** `set_commands()` creates them with a `<Plug>` *string* as the body
-(`git-conflict.lua:503-511`), and Vim executes a string body as an Ex command line, so every
-one of them fails with `E492: Not an editor command: <80><fd>S(git-conflict-ours)`. Map
-`<Plug>(git-conflict-ours|theirs|both|none|next-conflict|prev-conflict)` directly, with
-`remap = true`. Only `:GitConflictListQf` and `:GitConflictRefresh` take function bodies and
-actually work.
+**Git goes through `config/git.lua` and nothing else.** gitsigns draws the gutter, the list of
+changed files and the side-by-side diff; every operation is a plain `git` command run by
+`Repo:run`, which fires `User GitChanged` afterwards for the status bar. Neogit, lazygit, Diffview,
+git-conflict and Octo were removed on purpose: they overlapped, and each had its own single-letter
+keys. Do not add another git UI; add a row to a menu. Anything that can lose work asks first, with
+Cancel as the default.
 
-**git-conflict's `disable_diagnostics` must stay `false` on Neovim 0.12.** It is implemented
-with `vim.diagnostic.disable()` (`git-conflict.lua:655`), which 0.12 removed — the symbol is
-`nil`, so enabling the option throws inside the plugin's own `GitConflictDetected` handler.
-`git.lua` does the same job from its own autocmd with `vim.diagnostic.enable(false, {bufnr})`.
+**gitsigns unloads the buffers its panel opened, and errors on one that is already unloaded.** Hence
+`wipe = true` when "Discard" deletes a new file. It also errors when a file's folder disappears just
+after the file is opened, so `conflicts()` looks for markers on disk before opening anything.
 
-**git-conflict detection runs from a decoration provider, so `--headless` never fires it.**
-`on_win` → `process(bufnr)` only runs when a window is actually drawn. Headless, the
-`GitConflictDetected` event never fires: no highlights, no buffer-local maps, no diagnostic
-change — while `:GitConflictListQf` still works, because it shells out to git independently.
-That combination looks exactly like "my autocmd is broken". Test conflicts under
-`script -q /dev/null`. The event also carries **no payload** — `nvim_exec_autocmds("User",
-{pattern = ...})` and nothing else — so take the buffer from `nvim_get_current_buf()`.
+**Do not trim the start of git's output.** `for-each-ref` with `%(HEAD)` and `status --porcelain` both
+begin lines with a blank column. `vim.trim` ate it and the newest branch vanished from the list.
 
 **A lualine component runs on every redraw — including its `cond`.** A synchronous
 `vim.fn.system` there is not a micro-optimisation question: measured on this machine, one
@@ -266,7 +258,7 @@ That combination looks exactly like "my autocmd is broken". Test conflicts under
 render the entire bare statusline 1000 times from cache. So the `gitbar` table in `ui.lua`
 holds *both* the ahead/behind string and the `in_repo` flag that gates the Git button, and
 both components only read it; the two `vim.system` calls happen on
-`FocusGained`/`BufWritePost`/`DirChanged`/`User Neogit*`. Note `in_repo` needs its own
+`FocusGained`/`BufWritePost`/`DirChanged`/`User GitChanged`. Note `in_repo` needs its own
 `git rev-parse --is-inside-work-tree` — `rev-list` also fails inside a good repo whose branch
 has no upstream, so reusing it would hide the button in any repo you have not pushed yet.
 
@@ -445,54 +437,6 @@ searched for as `󰓛 Live :5500` was on screen as `<ive :5500`, the leading gly
 truncation marker. A statusline assertion needs a pty of a size you chose. `pty.fork()` plus a
 `TIOCSWINSZ` ioctl gives one in about twenty lines of Python; at 200 columns the same probe
 found the button at column 132 and the round trip asserted cleanly.
-
-**`neogit.action("commit", "commit")` does not work.** The documented
-`neogit.action(popup, action)` API synthesises a stub popup (`close`, `state.env`,
-`get_arguments`), and that is enough for `push`/`to_pushremote` and `pull`/`from_pushremote` --
-both verified end to end here by watching the remote and local SHAs move. It is **not** enough
-for `do_commit`: calling it blocks the event loop and opens no editor, and no commit happens.
-`:Neogit commit` followed by `c` opens `gitcommit` + `NeogitDiffView` in the identical harness,
-which is the controlled comparison that rules out a test artifact. So `<leader>gc` goes through
-the popup on purpose. Do not "simplify" it back to `action()`.
-
-**Nor back to `a.void`.** The obvious next theory — that the missing piece is the coroutine
-context, since `neogit.action` runs the action from `dispatch_refresh`'s *callback* (no coroutine
-on the stack) while the popup wraps it in `a.void` (`popup/init.lua:376`), and every git call
-outside an async context silently degrades to a blocking spawn-and-wait
-(`runner.lua:145-171`) — is **wrong, and measured worse**. Calling
-`require("neogit.lib.async").void(function() require("neogit.popups.commit.actions").commit(stub) end)()`
-hangs Neovim outright: the probe wrote its first line and nothing after, the editor never opened,
-no commit was made, and the process had to be killed. The explanation is consistent; the fix is
-not. `config.git.open_commit_editor()` still runs `:Neogit commit`.
-
-**What *does* remove the extra keystroke is pressing `c` for the user.** The commit popup is a
-real buffer with a published filetype and name (`NeogitPopup` / `NeogitCommitPopup`,
-`lib/popup/init.lua:418-421`), so a one-shot `BufWinEnter` autocmd can feed `c` into it —
-scheduled, because the popup closes itself on `WinLeave` (`popup/init.lua:426`). That depends on
-two strings rather than on neogit's async internals. Measured: `<leader>gc` lands directly in the
-message box. The autocmd must be disarmed on a timer too, or a popup that never appears leaves a
-stray `c` waiting for the next buffer.
-
-**Neogit's commit editor `q` commits, and its prompt does not say so.** `q` is Close
-(`editor/init.lua:192-206`); on a modified buffer it asks `"Save changes?"` through
-`vim.fn.confirm(msg, "&Yes\n&No", 1)` — **default Yes** — and Yes makes the commit. Measured on
-this config before the fix: `q` then `<CR>` took a scratch repo from 1 commit to 2. `<leader>q`
-did *not* commit (1 → 1); it fails with E37 instead, because the buffer is modified. Both are now
-overridden buffer-locally by `config.git.cancel()`, a three-way confirm defaulting to *Keep
-editing*. All three branches verified: `C` → 2, `D` → 1, `<CR>` → 1.
-
-Note when driving this in a test: **`nvim_input("<C-c>…")` cannot submit** — CTRL-C clears the
-typeahead, so the second `<C-c>` never arrives and the run looks like "submit is broken". Use
-`nvim_feedkeys(vim.keycode(...), "m", false)`. And `vim.fn.confirm` answers to the **accelerator
-letter**, not a digit: feeding `1<CR>` selects nothing and the prompt sits there.
-
-**Two submit keys are bound, and the editor's own help block names them at random.** Neogit
-resolves a mapping table's key through `util.tbl_wrap` (`lib/buffer.lua:794`), so
-`commit_editor = { ["<c-s>"] = "Submit" }` adds `<C-s>` *alongside* `<c-c><c-c>` — both verified
-to commit. But the injected `# Commands:` block prints `mapping[name][1]`
-(`editor/init.lua:110-113`), and that list's order is `pairs()` order over a merged table:
-measured across 5 headless runs it printed `<c-s>` twice and `<c-c><c-c>` three times. The `#`
-block is therefore not a place to advertise anything. The winbar is.
 
 **Winbar click labels work.** `%@v:lua.Fn@…%X` in `vim.wo[win][0].winbar` is clickable, not just
 in the tabline: `nvim_input_mouse("left", "press", "", 0, row, col)` at the button's column
@@ -1029,8 +973,6 @@ set difference against `require("config.parsers").parsers` — `total=27` is the
   (`dnf info python3-venv` finds nothing). Proven past `import venv`, which is the weak check:
   `python3 -m venv` created a venv, `pip` inside it worked, and it installed `ruff` from PyPI —
   the actual thing Mason does. The Fedora branch adding only `python3-pip` is correct.
-- **`git-delta` is Fedora's real package name** (0.19.1-3.fc44); plain `delta` does not exist
-  there. The dead `[[ "$DISTRO" == "fedora" ]] && delta_pkg="git-delta"` line is gone.
 - Note `python3` is **not** in the `fedora:latest` base image, so a bare
   `podman run fedora python3 ...` probe fails with "command not found" and looks like a broken
   interpreter rather than a missing package. Install `python3` first.
@@ -1041,7 +983,6 @@ Forced in a `fedora:latest` container with `detect_platform` printing `linux/fed
 | Asset | Result |
 | --- | --- |
 | `gh_2.96.0_linux_amd64.tar.gz` | `gh version 2.96.0` |
-| `lazygit_0.63.1_Linux_x86_64.tar.gz` | `version=0.63.1, os=linux, arch=amd64` |
 | `nvim-linux-x86_64.tar.gz` | `NVIM v0.12.4`, ELF 64-bit, runs Lua, `vim.list.unique` is a `function` |
 
 **The font step works, and is where the `pipefail` bug above was found.** `ensure_nerd_font`
@@ -1065,7 +1006,7 @@ file and does not need to: the key reaches Hackatime through vim-wakatime at run
 - **macOS/arm64, from this box.** `install_gh_from_release`'s `macOS` + `.zip` mapping and the
   whole Homebrew branch are still only HEAD-checks and reading. That is the macOS box's job.
   The `brew install --cask font-jetbrains-mono-nerd-font` font branch is likewise unrun.
-- **Anything behind `gh auth login`.** Both runs warn that gh is unauthenticated, so octo and
+- **Anything behind `gh auth login`.** Both runs warn that gh is unauthenticated, so the GitHub actions and
   `<leader>go` are installed but never driven against GitHub.
 
 ### Re-running this verification
@@ -1100,7 +1041,6 @@ podman run --rm -v /tmp/m:/mnt:Z docker.io/library/fedora:latest bash -c '
   INSTALLED=(); MISSING=(); SKIPPED=(); WARNINGS=()
   detect_platform && echo "platform: $OS/$DISTRO/$ARCH"
   install_gh_from_release      && "$HOME/.local/bin/gh" --version
-  install_lazygit_from_release && "$HOME/.local/bin/lazygit" --version
   install_neovim_from_tarball  && /usr/local/bin/nvim --version | head -3'
 ```
 
@@ -1411,8 +1351,32 @@ Languages on demand, measured against a pinned copy of the Mason registry from G
 | Offer | a Rust file with nothing installed showed the message once |
 | No registry | reports that the list could not be downloaded, installs nothing |
 
+Git flow and plugin updates, measured in scratch repositories with a local bare remote, on 0.12.4 and
+again on 0.13.0. Buttons were driven with emulated mouse clicks:
+
+| Claim | How it was established |
+| --- | --- |
+| Commit | stage, unstage, stage all, commit, commit and push, amend and undo changed `git log`/`git status` as named; a failing hook kept the message |
+| Discard | cancelled, tracked, deleted and new files each checked |
+| Push and pull | fast-forward with uncommitted work; rejected push, then merge, then push; first push of a new branch asks and names it |
+| Conflicts | merge, rebase, give up, and deleted-on-one-side all finished or restored |
+| Branches | create, switch with changes in the way, merge, rebase |
+| Other | run, tests, debug nearest, snippets, completion and every shortcut re-checked after the updates |
+| Startup | headless medians of 9: 27.8 ms bare, 107 ms with a Python file |
+
+### Choices reviewed 2026-12-27
+
+- **lazy.nvim, not vim.pack.** 5 of 50 plugins load at start and loading the rest costs another 105-145 ms.
+  vim.pack has no lazy loading by event, command or filetype, no dependencies and no build steps, so
+  all of that would be hand-written here. lazy.nvim still gets commits. Revisit if vim.pack gains them.
+- **LuaSnip removed.** Neovim expands snippets itself and blink.cmp reads friendly-snippets directly.
+- **blink.cmp stays on v1 tags.** Its main branch has breaking changes and no tagged release yet.
+- **bufferline, which-key, persistence and todo-comments kept.** Little or no recent upstream activity
+  (bufferline: January 2025), but they work on 0.13 and nothing better maintained was found.
+
 ### Still unverified
 
+- The GitHub actions, which need a signed-in `gh`.
 - Any on-demand language other than C and Go.
 - Mason installing `debugpy` and `js-debug-adapter`, and a full `install.sh` run with them.
 - Shortcuts on a real Mac, or in any real terminal rather than emulated key codes.

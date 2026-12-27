@@ -14,6 +14,7 @@ local extras = {
   golangci_lint_ls = true,
   oxlint = true,
   rubocop = true,
+  rust_glancer = true,
   standardrb = true,
   stimulus_ls = true,
   stylelint_lsp = true,

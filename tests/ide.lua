@@ -79,6 +79,43 @@ local ok, err = xpcall(function()
   equal(languages.servers("text"), {}, "plain text needs no server")
   equal(languages.debugger("rust"), "codelldb", "rust debugger")
   equal(languages.debugger("go"), "delve", "go debugger")
+
+  local git = require("config.git")
+  local conflicted = {
+    "top",
+    "<<<<<<< HEAD",
+    "mine",
+    "||||||| base",
+    "old",
+    "=======",
+    "theirs",
+    ">>>>>>> feature",
+    "=======", -- a Markdown heading, not a marker
+    "<<<<<<< cut short",
+  }
+  local conflicts = git.parse_conflicts(conflicted)
+  equal(conflicts, { { first = 2, base = 4, middle = 6, last = 8, yours = "HEAD", theirs = "feature" } }, "conflicts")
+  equal(git.pick_side(conflicted, conflicts[1], "yours"), { "mine" }, "keep upper")
+  equal(git.pick_side(conflicted, conflicts[1], "theirs"), { "theirs" }, "keep lower")
+  equal(git.pick_side(conflicted, conflicts[1], "both"), { "mine", "theirs" }, "keep both")
+
+  -- The branch list, in a scratch repository. Its first row starts with a blank column.
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir)
+  local function sh(...)
+    local out = vim.system({ "git", "-c", "user.name=t", "-c", "user.email=t@localhost", ... }, { cwd = dir }):wait()
+    assert(out.code == 0, out.stderr)
+  end
+  sh("init", "--quiet", "--initial-branch=main")
+  sh("commit", "--quiet", "--allow-empty", "--message=first")
+  sh("branch", "aaa")
+  vim.cmd.enew()
+  vim.fn.chdir(dir)
+  local rows = {}
+  vim.ui.select = function(items) rows = items end
+  git.branches()
+  equal(#rows, 3, "new branch, aaa and main")
+  assert(rows[2][1]:find("aaa", 1, true), "the first branch is listed")
 end, debug.traceback)
 
 io.stdout:write(ok and "ide: OK\n" or ("ide: FAILED " .. err .. "\n"))

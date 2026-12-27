@@ -65,7 +65,7 @@ local function which_key_label(key)
     :gsub("<[sS]%-(.-)>", "Shift-%1")
 end
 
--- State behind the statusline's git widgets: the Neogit button and the JetBrains
+-- State behind the statusline's git widgets: the Commit button and the JetBrains
 -- ↑2 ↓1 divergence counter.
 --
 -- lualine renders on every redraw, many times a second while scrolling, so the
@@ -187,12 +187,10 @@ local function gitbar_watch()
     callback = function() gitbar_refresh(true) end,
   })
 
-  -- A glob rather than the individual names: Neogit emits a family of these
-  -- (NeogitPushComplete, NeogitCommitComplete, NeogitBranchCheckout, ...) and
-  -- every one of them can move the counts.
+  -- Fired by config/git.lua after every git command it runs.
   vim.api.nvim_create_autocmd("User", {
     group = group,
-    pattern = "Neogit*",
+    pattern = "GitChanged",
     callback = function() gitbar_refresh(true) end,
   })
 
@@ -233,17 +231,12 @@ return {
       sections = {
         lualine_a = { "mode" },
         lualine_b = {
-          -- Opens the Neogit status buffer, so the git UI is reachable without
-          -- knowing the shortcut. The statusline counterpart to the tabline's 󰉋 Files button,
-          -- and nf-md-git to that button's nf-md-folder: both live in the
-          -- U+F0000 material-design block this config draws its icons from.
-          --
-          -- Hidden outside a git repo, where clicking it could only ever fail.
-          -- `cond` is a plain boolean read of the cache; see `gitbar`.
+          -- Opens the Commit window. Hidden outside a git repo, where clicking it
+          -- could only ever fail. `cond` is a plain read of the cache; see `gitbar`.
           {
-            function() return icons.get("󰊢", "Git") end,
+            function() return icons.get("󰊢 Commit", "Commit") end,
             cond = function() return gitbar.in_repo end,
-            on_click = function() vim.cmd("Neogit") end,
+            on_click = function() require("config.git").commit() end,
           },
           {
             "branch",
@@ -251,29 +244,23 @@ return {
             -- Clickable, like the branch widget in the JetBrains status bar.
             -- lualine wraps the component in a `%<n>@...@` click label, which
             -- only resolves because `mouse = "a"` is set in options.lua.
-            on_click = function() Snacks.picker.git_branches() end,
+            on_click = function() require("config.git").branches() end,
           },
           -- Divergence from upstream. Both `cond` and the body are pure reads of
           -- the cache above; the git call happens on the autocmds in
           -- gitbar_watch(), never here. See the comment on `gitbar`.
           --
-          -- Clicking does what the arrow is telling you: ↑ means commits are
-          -- sitting here unsent, ↓ means commits are waiting to come down. Both
-          -- at once is a genuine fork in the road -- pushing would be rejected
-          -- and pulling may conflict -- so that one opens the panel and lets you
-          -- look before acting.
+          -- Clicking does what the arrow is telling you: ↑ pushes, ↓ pulls. With
+          -- both, pulling comes first, because the push would be rejected.
           {
             function() return gitbar.text end,
             cond = function() return gitbar.text ~= "" end,
             on_click = function()
-              local neogit = require("neogit")
-
-              if gitbar.ahead > 0 and gitbar.behind > 0 then
-                vim.cmd("Neogit")
-              elseif gitbar.ahead > 0 then
-                neogit.action("push", "to_pushremote")()
+              local git = require("config.git")
+              if gitbar.behind > 0 then
+                git.pull()
               else
-                neogit.action("pull", "from_pushremote")()
+                git.push()
               end
             end,
           },
@@ -479,14 +466,8 @@ return {
       -- breadcrumbs font-safe in both modes rather than maintain plugin internals.
       icons = { enable = false, ui = { bar = { separator = " › ", extends = "…" } } },
       bar = {
-        -- Keep the winbar out of special buffers.
-        --
-        -- `gitcommit` is excluded by name rather than left to the
-        -- `winbar ~= ""` test above: dropbar attaches on BufEnter and FileType
-        -- as well as BufWinEnter, and measured on this config it *did* claim
-        -- neogit's commit editor, rendering "󰉋 .git  COMMIT_EDITMSG". The
-        -- Commit button that lua/config/autocmds.lua puts there is worth more
-        -- than a breadcrumb for a path with no structure to break down.
+        -- Keep the winbar out of special buffers, and off windows whose winbar
+        -- already holds buttons (config/git.lua).
         enable = function(buf, win, _)
           if
             not vim.api.nvim_buf_is_valid(buf)

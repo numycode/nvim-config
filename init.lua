@@ -1,5 +1,5 @@
 -- Shortcuts are JetBrains-style (lua/config/actions.lua), so there are no leader
--- menus. Plugins still read these, octo.nvim's buffers in particular.
+-- menus. Some plugins still read these.
 vim.g.mapleader = " "
 vim.g.maplocalleader = "\\"
 
@@ -8,6 +8,7 @@ require("config.options")
 require("config.keymaps")
 require("config.actions").setup()
 require("config.autocmds")
+require("config.git").setup()
 require("config.python")
 
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"

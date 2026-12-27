@@ -36,15 +36,13 @@ what it sets up, and what to install by hand on an unsupported platform.
 | `node` + `npm` | ts_ls, eslint, emmet, prettierd, tree-sitter CLI, JavaScript debugger. Running a `.ts` file directly needs Node 22.18+ | `brew install node` | `apt install nodejs npm` |
 | `python3` | basedpyright, ruff, debugpy | preinstalled | `apt install python3` |
 | `uv` | `:UvSync`, venv detection | `brew install uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
-| `lazygit` | the **Git: LazyGit** action | `brew install lazygit` | see [lazygit install](https://github.com/jesseduffield/lazygit#installation) |
-| `gh` | the **GitHub:** actions (PR and issue review) — run `gh auth login` after | `brew install gh` | installed from the upstream release by `install.sh` |
+| `gh` | the **GitHub:** actions (pull requests and issues) — run `gh auth login` after | `brew install gh` | installed from the upstream release by `install.sh` |
 | `wakatime-cli` | time tracking, statusline total | installed by `install.sh` to `~/.local/bin` | same |
 
 ### Optional
 
 | Tool | Adds |
 | --- | --- |
-| `delta` | nicer lazygit diffs (`brew install git-delta`) |
 | A Nerd Font | richer UI icons; the installer uses JetBrainsMono Nerd Font by default |
 
 ### SSH and icons
@@ -111,7 +109,6 @@ and then installs the normal package set. A subscribed RHEL system is required f
 | `--dry-run` | Print the commands instead of running them |
 | `-y`, `--yes` | Do not prompt |
 | `--skip-font` | Do not install the Nerd Font |
-| `--skip-optional` | Do not install `delta` |
 | `--no-sync` | Do not run the headless plugin/LSP install |
 
 Several tools come from upstream rather than the system package manager, because the packaged
@@ -119,8 +116,7 @@ versions are too old or missing:
 
 - **Neovim** — whenever the packaged build is older than 0.12. The replacement is staged and
   validated under `/opt` before `/opt/nvim` is changed, with a symlink in `/usr/local/bin`.
-- **lazygit** — absent from Debian bookworm. Installed to `~/.local/bin`.
-- **gh** — likewise absent from Debian bookworm. Installed to `~/.local/bin`.
+- **gh** — absent from Debian bookworm. Installed to `~/.local/bin`.
 - **uv** — via the official Astral installer.
 - **wakatime-cli** — not packaged anywhere. Installed to `~/.local/bin`; see
   [Time tracking](#time-tracking).
@@ -170,6 +166,7 @@ colors/
 lua/config/
   options.lua             vim.opt, folding, diagnostics presentation
   actions.lua             every IDE command and its shortcut, in one table
+  git.lua                 the git flow: commit, push, pull, branches, conflicts
   languages.lua           every other language, installed on demand
   run.lua                 run configurations: what Run, Debug and Stop do
   keymaps.lua             Vim-style motions and small fixes
@@ -180,22 +177,21 @@ lua/config/
   tools.lua               formatters/linters for Mason (read by install.sh)
   python.lua              venv auto-detection, :UvSync / :UvAdd / :UvRun / :RuffCheck
 lua/plugins/
-  snacks.lua              picker, explorer, dashboard, terminal, lazygit, notifier
+  snacks.lua              picker, explorer, dashboard, terminal, notifier, GitHub
   run.lua                 overseer (tasks), nvim-dap + nvim-dap-view, neotest
   ui.lua                  lualine (branch, tool window buttons), bufferline (tabs, run widget), dropbar,
                           treesitter-context, which-key
   colorscheme.lua         jetbrains-dark (default), tokyonight, catppuccin, gruvbox-material
-  completion.lua          blink.cmp, LuaSnip, autopairs
+  completion.lua          blink.cmp (completion and snippets), autopairs
   lsp.lua                 server table, mason + mason-lspconfig
   treesitter.lua          parsers, textobjects, structural motions
   editor.lua              trouble, todo-comments, aerial, flash, surround,
                           multicursor, refactoring, grug-far (replace in files), persistence
-  git.lua                 gitsigns, diffview, neogit, git-conflict
-  github.lua              octo (GitHub PR/issue review)
+  git.lua                 gitsigns (gutter, blame, diffs, list of changes)
   formatting.lua          conform, format on save
   hackatime.lua           time tracking
 tests/
-  ide.lua                 self-check for the shortcuts and run configurations
+  ide.lua                 self-check for the shortcuts, run configurations and git
 ```
 
 ## Shortcuts
@@ -384,7 +380,7 @@ each terminal listed.
 | `gd` `gD` `gr` `gI` `gy` | Definition / declaration / references / implementation / type |
 | `K` / `gK` | Hover / signature help |
 | `]d` `[d` / `]e` `[e` | Next/prev diagnostic / error |
-| `]h` `[h` / `]x` `[x` | Next/prev git change / merge conflict |
+| `]h` `[h` | Next/prev git change |
 | `]f` `[f` / `]c` `[c` / `]a` `[a` | Next/prev function / class / parameter |
 | `]t` `[t` / `]]` `[[` | Next/prev TODO / reference to the symbol under the cursor |
 
@@ -402,8 +398,11 @@ With several cursors active, Left and Right cycle between them and Escape clears
 | `▶` `Debug` `■` (tab bar, right) | Run, debug, stop |
 | Line gutter | Toggles a breakpoint, or a fold on the fold marker |
 | Breadcrumbs | The symbol menu at that level |
-| Git button, branch name (status bar) | Commit panel, branch picker. Hidden outside a git repo |
-| `↑`/`↓` (status bar) | `↑` alone pushes, `↓` alone pulls, both opens the panel |
+| `Commit`, branch name (status bar) | The Commit window, the branch list. Hidden outside a git repo |
+| `↑`/`↓` (status bar) | `↑` pushes, `↓` pulls; with both, it pulls first |
+| `Stage/unstage` `Stage all` `Discard` (Commit window, top) | Do that to the selected file, or to all |
+| `✓ Commit` `✓ and push` `Amend` (Commit window, above the message) | Commit; with Amend ticked, change the last commit |
+| `Keep upper` `Keep lower` `Keep both` (top of a conflicted file) | Settle the conflict at the cursor |
 | `Run` `Debug` `Tests` `Problems` `Terminal` (status bar) | Toggles that tool window. Hidden below 130 columns |
 
 ### Completion
@@ -443,29 +442,36 @@ is no obvious choice of language server, it asks.
 
 ## Git, by task
 
-The git UI is [Neogit](https://github.com/NeogitOrg/neogit), a panel where you stage and commit.
+Everything happens in one place, the **Commit window**: changed files on the left, the message box
+below them, and the selected file side by side with its last commit. Open it with Ctrl+K or by
+clicking `Commit` in the status bar.
+
 Names in bold are actions: press Space twice and type them. Shortcuts here are the Linux ones; the
-Mac ones are in the tables above.
+Mac ones are in the tables above. There are no letters to memorize: every step is a button, a
+shortcut or a named action.
 
 | I want to… | Do this |
 | --- | --- |
-| See what I have changed | The Git window (Alt+9). It lists **untracked**, **unstaged** and **staged** files |
-| Mark a file to be committed | Put the cursor on it in the panel, press `s` ("stage"). `u` undoes that |
-| Mark only part of a file | Tab on the file expands it into chunks; `s` stages the chunk under the cursor |
-| Commit what I staged | Ctrl+K, type a message, then Ctrl+S |
-| Undo a change I have not committed | Ctrl+Alt+Z on it |
-| Send my commits to GitHub | Ctrl+Shift+K |
-| Get everyone else's commits | Ctrl+T |
-| Look at the history | **Git: History**, or **Git: History of this file** |
+| See what I have changed | Ctrl+K, then click a file or press Enter on it |
+| Commit everything | Ctrl+K twice, type a message, Ctrl+S. With nothing staged, it offers to commit all of it |
+| Commit only some files | Press Space on each, or click `Stage/unstage`, then commit |
+| Commit only part of a file | In the file, **Git: Stage this change** (on a selection, just those lines) |
+| Fix the last commit | Click `Amend`, then `✓ Amend`. **Git: Undo last commit** takes it apart instead |
+| Undo a change I have not committed | Ctrl+Alt+Z on it, or `Discard` for the whole file, which asks first |
+| Send my commits | Ctrl+Shift+K, which lists them and asks. If the remote is ahead, it offers to pull first |
+| Get everyone else's commits | Ctrl+T. If both sides have new commits, it asks whether to merge or rebase |
+| Switch, create, merge, rename or delete a branch | Click the branch name, or **Git: Branches** |
+| Look at the history | Alt+9, or **Git: History of this file**. Pick a commit to view, revert or copy it |
 | See who wrote a line | **Git: Who changed this line** |
-| Fix a merge conflict | `]x` jumps to one, then **Git: Conflict, keep mine** (or theirs, both, neither) |
-| Switch branch | **Git: Branches** |
-| Put changes aside for later | **Git: Stashes** |
+| Put changes aside for later | **Git: Put changes aside**, then **Git: Bring changes back** |
+| Review a pull request | **GitHub: Pull requests** |
 
-Inside the panel, `?` lists every key. **Git: How do I commit?** opens a plain-English walkthrough.
+**Conflicts.** When a merge, rebase or pull stops, the conflicted files are listed. Open one, click
+`Keep upper`, `Keep lower` or `Keep both` for each conflict (the buttons name the branch each side
+came from) or edit the text yourself, and save. The next file follows, and after the last one the
+merge or rebase carries on. **Git: Give up on merge or rebase** puts everything back.
 
-> **staged vs unstaged**: git commits only what you have *staged*. Editing a file makes it
-> unstaged; `s` stages it. That is why a commit can quietly leave out a file you forgot to stage.
+Opening the Commit window, committing, pulling and switching branches save your open files first.
 
 ## Commands
 
@@ -547,6 +553,6 @@ columns, not the absolute numbers: a real terminal is slower.
 | `nvim` | 24.9 ms | 26.8 ms |
 | `nvim file.py` | 111 ms | 118 ms |
 
-The LSP chain — mason-lspconfig, blink.cmp, LuaSnip — is deferred to `BufReadPre`, so
+The LSP chain — mason-lspconfig, blink.cmp — is deferred to `BufReadPre`, so
 opening the dashboard never pays for it. The debugger, test runner and task runner load on first use. Profile with `:Lazy profile` or
 `nvim --startuptime /tmp/st.log`.

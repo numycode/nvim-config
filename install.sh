@@ -44,7 +44,6 @@ DRY_RUN=false
 CHECK_ONLY=false
 ASSUME_YES=false
 SKIP_FONT=false
-SKIP_OPTIONAL=false
 SKIP_SYNC=false
 
 OS=""          # macos | linux
@@ -141,7 +140,6 @@ Options:
   --dry-run         Print the commands that would run, but do not run them.
   -y, --yes         Do not prompt for confirmation.
   --skip-font       Do not install the Nerd Font.
-  --skip-optional   Do not install optional tools (delta).
   --no-sync         Do not run the headless Neovim plugin/LSP sync at the end.
   -h, --help        Show this help.
 
@@ -153,7 +151,6 @@ Supported platforms:
 Tools installed from upstream rather than the system package manager, because
 distro versions are frequently too old or absent:
   neovim   when the packaged version is older than 0.12
-  lazygit  when not packaged (absent from Debian bookworm)
   gh       when not packaged (absent from Debian bookworm)
   uv       always, via the official Astral installer
 EOF
@@ -168,7 +165,6 @@ parse_args() {
       --dry-run)       DRY_RUN=true ;;
       -y|--yes)        ASSUME_YES=true ;;
       --skip-font)     SKIP_FONT=true ;;
-      --skip-optional) SKIP_OPTIONAL=true ;;
       --no-sync)       SKIP_SYNC=true ;;
       -h|--help)       usage; exit 0 ;;
       *)               err "Unknown option: $1"; echo; usage; exit 1 ;;
@@ -277,7 +273,7 @@ ensure_local_bin() {
   esac
 
   # Put it on PATH for the rest of this run, otherwise anything installed here
-  # (uv, and lazygit where it is not packaged) is invisible to the steps below
+  # (uv, and gh where it is not packaged) is invisible to the steps below
   # and to the final verification.
   export PATH="$LOCAL_BIN:$PATH"
 
@@ -558,44 +554,6 @@ ensure_fd_symlink() {
   INSTALLED+=("fd (symlink to fdfind)")
 }
 
-# ------------------------------------------------------ install: lazygit ----
-
-install_lazygit_from_release() {
-  local tag version os_name asset url tmp
-  tag="$(github_latest_tag jesseduffield/lazygit)"
-  [[ -n "$tag" ]] || die "Could not determine the latest lazygit release."
-  version="${tag#v}"
-
-  case "$OS" in
-    macos) os_name="Darwin" ;;
-    linux) os_name="Linux" ;;
-  esac
-
-  asset="lazygit_${version}_${os_name}_${ARCH}.tar.gz"
-  url="https://github.com/jesseduffield/lazygit/releases/download/${tag}/${asset}"
-
-  info "Installing lazygit ${tag} from ${asset}"
-  ensure_local_bin
-  tmp="$(mktemp -d)"
-  fetch "$url" "$tmp/lazygit.tar.gz"
-  run tar -xzf "$tmp/lazygit.tar.gz" -C "$tmp" lazygit
-  run install -m 0755 "$tmp/lazygit" "$LOCAL_BIN/lazygit"
-  rm -rf "$tmp"
-  INSTALLED+=("lazygit ${tag} (upstream release)")
-}
-
-ensure_lazygit() {
-  have lazygit && { ok "lazygit"; return 0; }
-  MISSING+=("lazygit")
-  $CHECK_ONLY && { warn "lazygit is not installed"; return 0; }
-
-  # Absent from Debian bookworm, so fall back to the upstream release.
-  if pkg_available lazygit; then
-    pkg_install lazygit && { INSTALLED+=("lazygit"); return 0; }
-  fi
-  install_lazygit_from_release
-}
-
 # ----------------------------------------------------------- install: uv ----
 
 install_gh_from_release() {
@@ -604,10 +562,9 @@ install_gh_from_release() {
   [[ -n "$tag" ]] || die "Could not determine the latest gh release."
   version="${tag#v}"
 
-  # gh names its assets differently from lazygit: "macOS" not "Darwin", Go's
-  # "amd64" not "x86_64", and a .zip rather than a .tar.gz on macOS. All four
-  # combinations were HEAD-checked against the release URL before being written
-  # here -- the naming is not guessable from the lazygit function above.
+  # gh has its own asset names: "macOS", Go's "amd64", and a .zip rather than a
+  # .tar.gz on macOS. All four combinations were HEAD-checked against the release
+  # URL before being written here.
   case "$OS" in
     macos) os_name="macOS" ;;
     linux) os_name="linux" ;;
@@ -641,9 +598,8 @@ install_gh_from_release() {
   INSTALLED+=("gh ${tag} (upstream release)")
 }
 
-# Required, not optional: octo.nvim drives every "GitHub:" action through
-# this binary. Debian bookworm does not package it, so the upstream release is
-# the fallback -- same shape as lazygit above.
+# Required: the "GitHub:" actions run this binary. Debian bookworm does not
+# package it, so the upstream release is the fallback.
 ensure_gh() {
   have gh && { ok "gh"; check_gh_auth; return 0; }
   MISSING+=("gh")
@@ -694,7 +650,7 @@ install_hackatime_cli_from_release() {
   [[ -n "$tag" ]] || die "Could not determine the latest wakatime-cli release."
 
   # This project names its assets after Go's GOOS/GOARCH, which is neither what
-  # detect_platform records nor what lazygit publishes.
+  # detect_platform records nor what gh publishes.
   case "$OS" in
     macos) os_name="darwin" ;;
     linux) os_name="linux" ;;
@@ -837,32 +793,6 @@ ensure_nerd_font() {
   have fc-cache && run fc-cache -f "$font_dir" >/dev/null 2>&1
   INSTALLED+=("${NERD_FONT} Nerd Font")
   warn "Set your terminal font to '${NERD_FONT} Nerd Font' for icons to render."
-}
-
-# ----------------------------------------------------- install: optional ----
-
-ensure_optional() {
-  if $SKIP_OPTIONAL; then
-    SKIPPED+=("delta (--skip-optional)")
-    return 0
-  fi
-
-  # delta: nicer lazygit diffs. Package name differs from the binary name.
-  if have delta; then
-    ok "delta"
-  else
-    $CHECK_ONLY && { MISSING+=("delta (optional)"); warn "delta is not installed (optional)"; }
-    if ! $CHECK_ONLY; then
-      # git-delta everywhere, so there is nothing to branch on. Verified on
-      # Fedora 44, where `dnf info delta` finds nothing and git-delta is 0.19.1.
-      local delta_pkg="git-delta"
-      if pkg_available "$delta_pkg"; then
-        pkg_install "$delta_pkg" && INSTALLED+=("delta")
-      else
-        warn "delta is not packaged here; see https://github.com/dandavison/delta"
-      fi
-    fi
-  fi
 }
 
 # -------------------------------------------------------------- config ----
@@ -1176,7 +1106,7 @@ verify() {
   step "Verification"
   local failed=0
 
-  local -a required=(nvim git curl rg node npm python3 uv lazygit gh wakatime-cli)
+  local -a required=(nvim git curl rg node npm python3 uv gh wakatime-cli)
   local cmd
   for cmd in "${required[@]}"; do
     if have "$cmd"; then
@@ -1292,12 +1222,10 @@ main() {
   ensure_neovim
 
   step "Tools"
-  ensure_lazygit
   ensure_gh
   ensure_uv
   ensure_hackatime_cli
   ensure_hackatime_config
-  ensure_optional
 
   step "Fonts"
   ensure_nerd_font

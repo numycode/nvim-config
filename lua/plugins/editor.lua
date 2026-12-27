@@ -122,25 +122,14 @@ return {
     config = function(_, opts)
       require("persistence").setup(opts)
 
-      -- Neogit tabs and octo:// buffers cannot be restored: their contents come
-      -- from a running process or the GitHub API, and octo's octo:// handler is
-      -- a BufReadCmd that does not exist until octo loads. `sessionoptions`
-      -- keeps both `buffers` and `tabpages` (config/options.lua), so without
-      -- this a restored session reopens them broken.
-      --
-      -- This has to be the autocmd, not a `pre_save` option: persistence's
-      -- config takes only `dir`, `need` and `branch` (persistence/config.lua),
-      -- so an unknown key is stored and never called -- it fails silently and
-      -- looks like it worked. `PersistenceSavePre` fires from VimLeavePre just
-      -- before `mks!` (persistence/init.lua:43).
+      -- gitsigns' panels show live git state that a restored session cannot.
+      -- Its config takes no such hook: this event fires just before `:mksession`.
       vim.api.nvim_create_autocmd("User", {
         group = vim.api.nvim_create_augroup("persistence-git-buffers", { clear = true }),
         pattern = "PersistenceSavePre",
         callback = function()
           for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-            local ft = vim.bo[buf].filetype
-
-            if ft == "octo" or ft:match("^Neogit") then
+            if vim.api.nvim_buf_get_name(buf):match("^gitsigns%-") then
               pcall(vim.api.nvim_buf_delete, buf, { force = true })
             end
           end

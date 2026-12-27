@@ -50,9 +50,8 @@ local function toggle(name, ...)
   return function() Snacks.toggle[name](unpack(args)):toggle() end
 end
 
-local function octo(args) return cmd("Octo " .. args) end
+local function git(name, ...) return require("config.git")[name](...) end
 
---- refactoring.nvim returns the operator keys to type rather than acting itself.
 local function refactor(name)
   return function()
     if name:match("^extract") and not is_visual(mode()) then
@@ -335,47 +334,40 @@ M.list = {
   { "Test: Stop", call("neotest", "run.stop") },
   { "Test: Show output", function() require("neotest").output.open({ enter = true }) end },
 
-  { "Git: Commit", call("config.git", "commit"), linux = { "<C-k>", "<M-0>" }, mac = { "<M-k>", "<M-0>" } },
-  -- "pushremote", not "upstream": pushing to `@{upstream}` fails on a branch
-  -- that was never pushed. This variant sets the upstream.
-  { "Git: Push", function() require("neogit").action("push", "to_pushremote")() end, linux = "<C-S-k>", mac = "<M-K>" },
-  { "Git: Pull", function() require("neogit").action("pull", "from_pushremote")() end, linux = "<C-t>", mac = "<M-t>" },
+  { "Git: Commit", function() git("commit") end, linux = { "<C-k>", "<M-0>" }, mac = { "<M-k>", "<M-0>" } },
+  { "Git: Push", function() git("push") end, linux = "<C-S-k>", mac = "<M-K>" },
+  { "Git: Pull", function() git("pull") end, linux = "<C-t>", mac = "<M-t>" },
   { "Git: Menu", function() M.palette("Git") end, keys = "<M-`>" },
-  { "Git: How do I commit?", call("config.git", "cheatsheet") },
-  { "Git: Branches", pick("git_branches") },
-  { "Git: History", cmd("Neogit log") },
-  { "Git: History of this file", cmd("DiffviewFileHistory %") },
-  { "Git: History of this line", pick("git_log_line") },
-  { "Git: Search commits", pick("git_log") },
-  { "Git: Review all changes", cmd("DiffviewOpen") },
-  { "Git: Close review", cmd("DiffviewClose") },
-  { "Git: Changed files", pick("git_status") },
-  { "Git: Stashes", pick("git_stash") },
+  { "Git: Branches", function() git("branches") end },
+  { "Git: New branch", function() git("new_branch") end },
+  { "Git: History", function() git("history") end },
+  { "Git: History of this file", function() git("history", { file = true }) end },
+  { "Git: Undo last commit", function() git("undo_commit") end },
+  { "Git: Put changes aside (stash)", function() git("stash") end },
+  { "Git: Bring changes back (stashes)", function() git("stashes") end },
   { "Git: Next change", keys("]h"), keys = "<C-M-S-Down>", mode = "n" },
   { "Git: Previous change", keys("[h"), keys = "<C-M-S-Up>", mode = "n" },
   { "Git: Preview this change", call("gitsigns", "preview_hunk_inline") },
   { "Git: Stage this change", function() M.hunk("stage_hunk") end },
   { "Git: Discard this change", function() M.hunk("reset_hunk") end, keys = "<C-M-z>" },
-  { "Git: Stage this file", call("gitsigns", "stage_buffer") },
-  { "Git: Compare this file with the last commit", call("gitsigns", "diffthis") },
+  { "Git: Discard all changes to this file", function() git("discard_file") end },
+  { "Git: Compare this file with the last commit", call("gitsigns", "diffthis", "HEAD") },
   { "Git: Who changed this line", function() require("gitsigns").blame_line({ full = true }) end },
   { "Git: Annotate", call("gitsigns", "blame") },
-  { "Git: Next conflict", keys("<Plug>(git-conflict-next-conflict)") },
-  { "Git: Conflict, keep mine", keys("<Plug>(git-conflict-ours)") },
-  { "Git: Conflict, keep theirs", keys("<Plug>(git-conflict-theirs)") },
-  { "Git: Conflict, keep both", keys("<Plug>(git-conflict-both)") },
-  { "Git: Conflict, keep neither", keys("<Plug>(git-conflict-none)") },
-  { "Git: List conflicts", cmd("GitConflictListQf") },
-  { "Git: LazyGit", function() Snacks.lazygit() end },
+  { "Git: Resolve conflicts", function() git("conflicts") end },
+  { "Git: Next conflict", function() git("next_conflict") end },
+  { "Git: Conflict, keep upper", function() git("keep", "yours") end },
+  { "Git: Conflict, keep lower", function() git("keep", "theirs") end },
+  { "Git: Conflict, keep both", function() git("keep", "both") end },
+  { "Git: Continue merge or rebase", function() git("continue") end },
+  { "Git: Give up on merge or rebase", function() git("abort") end },
   { "GitHub: Open this file in browser", function() Snacks.gitbrowse() end },
-  { "GitHub: Pull requests", octo("pr list") },
-  { "GitHub: Search pull requests", octo("pr search") },
-  { "GitHub: Create pull request", octo("pr create") },
-  { "GitHub: Issues", octo("issue list") },
-  { "GitHub: Search issues", octo("issue search") },
-  { "GitHub: Start review", octo("review start") },
-  { "GitHub: Resume review", octo("review resume") },
-  { "GitHub: Notifications", octo("notification list") },
+  { "GitHub: Pull requests", pick("gh_pr") },
+  { "GitHub: Issues", pick("gh_issue") },
+  {
+    "GitHub: Create pull request",
+    function() Snacks.terminal({ "gh", "pr", "create" }, { auto_close = false }) end,
+  },
 
   { "Window: Project", toggle_explorer, keys = "<M-1>", mode = everywhere },
   { "Window: Run", function() require("overseer").toggle() end, keys = "<M-4>", mode = everywhere },
@@ -383,7 +375,7 @@ M.list = {
   { "Window: Problems", cmd("Trouble diagnostics toggle"), keys = "<M-6>", mode = everywhere },
   { "Window: Structure", cmd("AerialToggle!"), keys = "<M-7>", mode = everywhere },
   { "Window: Tests", call("neotest", "summary.toggle"), keys = "<M-8>", mode = everywhere },
-  { "Window: Git", cmd("Neogit"), keys = "<M-9>", mode = everywhere },
+  { "Window: Git", function() git("history") end, keys = "<M-9>", mode = everywhere },
   { "Window: Terminal", function() Snacks.terminal.toggle() end, keys = "<M-F12>", mode = everywhere },
   { "Window: Hide tool windows", hide_tool_windows, linux = "<C-S-F12>", mac = "<M-S-F12>", mode = everywhere },
   { "Window: Notifications", function() Snacks.notifier.show_history() end },
