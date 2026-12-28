@@ -164,6 +164,16 @@ itself is installed or updated, so adding a parser to `parsers.lua` would never 
 Installation lives in `config.parsers.ensure()`, called async from `treesitter.lua` at startup
 and synchronously by `install.sh`.
 
+**An outdated parser is worse than a missing one.** nvim-treesitter's queries are linked from the
+plugin, so they change the moment the plugin does, while the compiled parser stays. On 0.13 the old
+`vim` parser then failed every `:` with "Impossible pattern: name: (command_name) @_name", because
+the message area highlights the command line. `remove_outdated()` compares each `parser-info/*.revision`
+with the plugin's pin and deletes parser and queries together, *before* the rebuild, so Neovim falls
+back to its bundled pair meanwhile, also offline. The revision file then reads `outdated`, which is
+how a language outside `M.parsers` is still rebuilt later. Measured 2026-12-28 on 0.13.0, from the
+parsers of 4916d659 to 8ba77e79: `:` failed before, and worked during and after the rebuild and with
+no tree-sitter CLI. After updating the plugin inside a running Neovim, restart it.
+
 **`vim.treesitter.language.add()` is not proof a parser works.** It returns true without a
 usable parser. Verify with `vim.treesitter.start()`, `get_installed("parsers")`, or
 `get_captures_at_pos()`. Coloured output in a terminal is not proof either — Neovim falls back

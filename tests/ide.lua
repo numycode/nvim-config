@@ -132,6 +132,30 @@ local ok, err = xpcall(function()
     equal(vim.trim(row:sub(button.inner[1] + 1, button.inner[2])), button.label, "button text")
     equal(row:sub(button.mark + 1, button.mark + 1):lower(), button.key, "underlined letter")
   end
+
+  -- Parsers built for an older nvim-treesitter are removed, and remembered until rebuilt.
+  local site = vim.fn.tempname()
+  require("nvim-treesitter").setup({ install_dir = site })
+  local pinned = require("nvim-treesitter.parsers")
+  for _, folder in ipairs({ "parser", "parser-info", "queries/go", "target" }) do
+    vim.fn.mkdir(site .. "/" .. folder, "p")
+  end
+  for lang, revision in pairs({ go = "old", css = "old", lua = pinned.lua.install_info.revision }) do
+    vim.fn.writefile({}, site .. "/parser/" .. lang .. ".so")
+    vim.fn.writefile({ revision }, site .. "/parser-info/" .. lang .. ".revision")
+  end
+  vim.fn.writefile({}, site .. "/target/kept.scm")
+  vim.uv.fs_symlink(site .. "/target", site .. "/queries/css")
+  local parsers = require("config.parsers")
+  local outdated = parsers.remove_outdated()
+  table.sort(outdated)
+  equal(outdated, { "css", "go" }, "outdated parsers")
+  equal(vim.fn.filereadable(site .. "/parser/go.so"), 0, "outdated parser removed")
+  equal(vim.fn.isdirectory(site .. "/queries/go"), 0, "its queries removed")
+  equal(vim.uv.fs_lstat(site .. "/queries/css"), nil, "its queries link removed")
+  equal(vim.fn.filereadable(site .. "/target/kept.scm"), 1, "the plugin's queries kept")
+  equal(vim.fn.filereadable(site .. "/parser/lua.so"), 1, "current parser kept")
+  equal(#parsers.remove_outdated(), 2, "still to rebuild")
 end, debug.traceback)
 
 io.stdout:write(ok and "ide: OK\n" or ("ide: FAILED " .. err .. "\n"))

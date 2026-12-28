@@ -80,7 +80,7 @@ return {
       local nvim_treesitter = require("nvim-treesitter")
       nvim_treesitter.setup()
 
-      -- Fetch any parser that is missing, asynchronously so startup is not
+      -- Fetch any parser that is missing or outdated, asynchronously so startup is not
       -- blocked. install.sh sets NVIM_PARSERS_MANAGED=1 and drives the same
       -- function synchronously instead: without the guard both run in the same
       -- instance and race over the same downloads.

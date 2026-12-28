@@ -932,6 +932,10 @@ sync_neovim() {
     return 0
   fi
 
+  # Stop treesitter.lua from starting its own background install, which the end of
+  # each run below would cut short; the parser step drives it synchronously instead.
+  export NVIM_PARSERS_MANAGED=1
+
   local lazy_out pass
   for ((pass = 1; pass <= lazy_passes; pass++)); do
     # Installing a missing plugin makes Lazy rewrite the lockfile with whatever
@@ -951,10 +955,6 @@ sync_neovim() {
   fi
   ok "plugins installed"
 
-  # Stop treesitter.lua kicking off its own asynchronous install in this same
-  # instance; the call below drives it synchronously instead.
-  export NVIM_PARSERS_MANAGED=1
-
   # `installed` counts only the parsers config.parsers asks for -- never a bare
   # get_installed() total, which also counts dependencies (`xml` pulls in `dtd`)
   # and so once read 26/26 on Fedora while `vimdoc` was missing.
@@ -966,11 +966,11 @@ sync_neovim() {
       -- three of them and still reports success upstream -- a different set
       -- every run (vimdoc; dockerfile+sql; dockerfile+python; css+git_config+
       -- html across four clean runs). A second pass installs just the
-      -- shortfall and takes seconds; measured 24/26 -> 26/26 in 6.3s.
+      -- shortfall and takes seconds; measured 24/26 -> 26/26 in 6.3s. It always
+      -- runs, as the shortfall can be a language outside the wanted list.
       local out
       for _ = 1, 2 do
         out = { require("config.parsers").ensure({ timeout_ms = 900000 }) }
-        if #(out[4] or {}) == 0 then break end
       end
       return out
     end)
