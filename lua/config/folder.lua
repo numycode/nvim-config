@@ -1,9 +1,8 @@
--- The dashboard's "Open folder": the desktop's own directory chooser, then the
--- editor lands in that folder the way JetBrains' File > Open does. Lives here
--- rather than inline in lua/plugins/snacks.lua for two reasons: a dashboard entry
--- can only hold an Ex command string, and the two halves have to be verifiable
--- separately -- nothing can drive a native Qt/GTK dialog headless, while
--- `M.enter()` on its own is a headless probe.
+-- "File: Open folder", and what plain `nvim` shows. The chooser is the desktop's own
+-- directory chooser, then the editor lands in that folder the way JetBrains'
+-- File > Open does. Lives here rather than inline in lua/config/actions.lua because
+-- the two halves have to be verifiable separately -- nothing can drive a native
+-- Qt/GTK dialog headless, while `M.enter()` on its own is a headless probe.
 local M = {}
 
 -- The choosers. `desktop` is matched against $XDG_CURRENT_DESKTOP (lowercased; it
@@ -90,8 +89,7 @@ function M.enter(dir)
   --
   -- fnameescape because a folder picked in a graphical chooser has spaces in it as
   -- a matter of course. pcall because a directory with no `x` permission passes
-  -- isdirectory() and fails here with E472, and the dashboard must not be left with
-  -- a stack trace on it.
+  -- isdirectory() and fails here with E472, and that must not end in a stack trace.
   local ok, err = pcall(vim.cmd, "cd " .. vim.fn.fnameescape(dir))
 
   if not ok then
@@ -106,7 +104,7 @@ function M.enter(dir)
   end
 
   -- This require is what *loads* persistence.nvim: it is `event = "BufReadPre"`
-  -- (lua/plugins/editor.lua), so on a bare dashboard it is not loaded at all and
+  -- (lua/plugins/editor.lua), so before the first file it is not loaded at all and
   -- `Config.options.dir` -- which current() reads -- is still empty. lazy.nvim's
   -- require hook runs the plugin's `config` synchronously, so setup() has happened
   -- by the time this returns.
@@ -140,6 +138,28 @@ function M.enter(dir)
   end
 end
 
+--- Plain `nvim` opens the folder it was started in, `nvim folder` that one. Anything that already put
+--- something on screen (a file, piped text, a `+command`) is left alone.
+function M.setup()
+  vim.api.nvim_create_autocmd("VimEnter", {
+    group = vim.api.nvim_create_augroup("folder", { clear = true }),
+    callback = function()
+      -- `nvim some/folder`: Snacks shows its tree, and Run, search and git follow it.
+      if vim.fn.argc() == 1 and vim.fn.isdirectory(vim.fn.argv(0)) == 1 then
+        vim.cmd.cd(vim.fn.fnameescape(vim.fn.argv(0)))
+        return
+      end
+      local blank = vim.api.nvim_buf_get_name(0) == ""
+        and vim.bo.buftype == ""
+        and vim.api.nvim_buf_line_count(0) == 1
+        and vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] == ""
+      if blank and vim.fn.argc() == 0 and #vim.api.nvim_list_wins() == 1 and #vim.api.nvim_list_uis() > 0 then
+        Snacks.explorer()
+      end
+    end,
+  })
+end
+
 --- The keyboard version, for a machine with no dialog: same continuation, typed.
 --- `completion = "dir"` gives Tab completion, in snacks.input and in the builtin
 --- prompt alike.
@@ -156,7 +176,7 @@ end
 -- mean two `:cd`s racing each other to different folders.
 local pending = false
 
---- The dashboard's "Open folder". Asks the desktop for a directory, then hands it to
+--- "File: Open folder". Asks the desktop for a directory, then hands it to
 --- M.enter(). Cancelling does nothing at all: an empty answer is the normal way out
 --- of a file dialog, not a failure worth announcing.
 function M.open()

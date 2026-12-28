@@ -19,15 +19,21 @@ end
 function M.list()
   local seen, kept = {}, {}
   local function add(buf)
+    if seen[buf] or not is_file(buf) then
+      return
+    end
     -- An empty buffer nobody is looking at is a leftover, not a tab.
-    local empty = vim.api.nvim_buf_get_name(buf) == "" and not vim.bo[buf].modified and buf ~= current
-    if not seen[buf] and is_file(buf) and not empty then
+    if vim.api.nvim_buf_get_name(buf) ~= "" or vim.bo[buf].modified or buf == current then
       seen[buf] = true
       kept[#kept + 1] = buf
     end
   end
   vim.tbl_map(add, order)
   vim.tbl_map(add, vim.api.nvim_list_bufs())
+  -- Nothing is open yet, only the blank window beside the explorer.
+  if #kept == 1 and vim.api.nvim_buf_get_name(kept[1]) == "" and not vim.bo[kept[1]].modified then
+    kept = {}
+  end
   order = kept
   local first = vim.tbl_filter(function(buf) return pinned[buf] end, kept)
   return vim.list_extend(first, vim.tbl_filter(function(buf) return not pinned[buf] end, kept))
@@ -152,7 +158,7 @@ function M.render()
   local first, last = M.fit(widths, at, room)
   local before = first > 1 and ("%%#LookMuted#‹%d %%*"):format(first - 1) or ""
   local after = last < #tabs and ("%%#LookMuted#%d›%%*"):format(#tabs - last) or ""
-  return left .. before .. table.concat(tabs, "", first, math.max(last, 0)) .. after .. "%=" .. right
+  return left .. before .. table.concat(tabs, "", first, math.min(last, #tabs)) .. after .. "%=" .. right
 end
 
 -- Click labels can only call global functions.
@@ -179,22 +185,11 @@ _G.NvimTabs = {
 
 function M.setup()
   vim.o.tabline = "%!v:lua.NvimTabs.render()"
-  local group = vim.api.nvim_create_augroup("tabs", { clear = true })
-  -- No tab bar over the start screen.
-  vim.api.nvim_create_autocmd("FileType", {
-    group = group,
-    pattern = "snacks_dashboard",
-    callback = function() vim.o.showtabline = 0 end,
+  vim.o.showtabline = 2
+  vim.api.nvim_create_autocmd("DiagnosticChanged", {
+    group = vim.api.nvim_create_augroup("tabs", { clear = true }),
+    callback = function() vim.cmd.redrawtabline() end,
   })
-  vim.api.nvim_create_autocmd("BufEnter", {
-    group = group,
-    callback = function()
-      if vim.bo.filetype ~= "snacks_dashboard" then
-        vim.o.showtabline = 2
-      end
-    end,
-  })
-  vim.api.nvim_create_autocmd("DiagnosticChanged", { group = group, callback = function() vim.cmd.redrawtabline() end })
 end
 
 return M

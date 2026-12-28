@@ -1,5 +1,5 @@
 -- snacks.nvim provides the bulk of the IDE surface: picker, file explorer,
--- terminal, dashboard, notifier, indent guides and the fold/git status column.
+-- terminal, notifier, indent guides and the fold/git status column.
 local icons = require("config.icons")
 
 local picker_nerd
@@ -64,70 +64,6 @@ local function picker_mode()
   end
 end
 
-local function toggle_dashboard_icons(dashboard)
-  -- Snacks closes a floating dashboard before invoking its action and clears
-  -- `win`; the startup dashboard stays open and only needs an in-place update.
-  local reopen = dashboard and dashboard.win == nil
-
-  vim.schedule(function()
-    icons.toggle()
-    if reopen then
-      Snacks.dashboard()
-    end
-  end)
-end
-
-local function dashboard_item(nerd_icon, plain_icon, item)
-  item.icon = ""
-  item.nerd_icon = nerd_icon
-  item.plain_icon = plain_icon
-  return item
-end
-
-local function dashboard_keys()
-  return {
-    dashboard_item(" ", "? ", {
-      key = "f",
-      desc = "Find file",
-      action = ":lua Snacks.dashboard.pick('files')",
-    }),
-    dashboard_item(" ", "+ ", { key = "n", desc = "New file", action = ":ene | startinsert" }),
-    dashboard_item(" ", "/ ", {
-      key = "g",
-      desc = "Find text",
-      action = ":lua Snacks.dashboard.pick('live_grep')",
-    }),
-    dashboard_item(" ", "~ ", {
-      key = "r",
-      desc = "Recent files",
-      action = ":lua Snacks.dashboard.pick('oldfiles')",
-    }),
-    dashboard_item(" ", "* ", {
-      key = "c",
-      desc = "Config",
-      action = ":lua Snacks.dashboard.pick('files', { cwd = vim.fn.stdpath('config') })",
-    }),
-    dashboard_item("󰉋 ", "> ", {
-      key = "o",
-      desc = "Open folder",
-      action = ":lua require('config.folder').open()",
-    }),
-    dashboard_item(" ", "@ ", { key = "s", desc = "Restore session", section = "session" }),
-    dashboard_item("󰒲 ", ": ", {
-      key = "l",
-      desc = "Lazy",
-      action = ":Lazy",
-      enabled = package.loaded.lazy ~= nil,
-    }),
-    dashboard_item("󰍹 ", "I ", {
-      key = "i",
-      desc = "Toggle icons",
-      action = toggle_dashboard_icons,
-    }),
-    dashboard_item(" ", "x ", { key = "q", desc = "Quit", action = ":qa" }),
-  }
-end
-
 return {
   {
     "folke/snacks.nvim",
@@ -182,28 +118,6 @@ return {
           },
         },
       },
-      dashboard = {
-        enabled = true,
-        formats = {
-          icon = function(item)
-            if item.nerd_icon then
-              return { icons.get(item.nerd_icon, item.plain_icon), width = 2, hl = "icon" }
-            end
-            if item.file and (item.icon == "file" or item.icon == "directory") then
-              return Snacks.dashboard.icon(item.file, item.icon)
-            end
-            return { item.icon, width = 2, hl = "icon" }
-          end,
-        },
-        preset = {
-          keys = dashboard_keys(),
-        },
-        sections = {
-          { section = "header" },
-          { section = "keys", gap = 1, padding = 1 },
-          { section = "startup" },
-        },
-      },
       styles = {
         notification = {
           wo = { wrap = true },
@@ -216,10 +130,7 @@ return {
       vim.api.nvim_create_autocmd("User", {
         group = icon_group,
         pattern = "IconsChanged",
-        callback = function()
-          picker_mode()
-          Snacks.dashboard.update()
-        end,
+        callback = picker_mode,
       })
 
       vim.api.nvim_create_autocmd("User", {

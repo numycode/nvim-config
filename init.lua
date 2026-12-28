@@ -10,6 +10,7 @@ require("config.dialog").setup()
 require("config.keymaps")
 require("config.actions").setup()
 require("config.tabs").setup()
+require("config.folder").setup()
 require("config.autocmds")
 require("config.git").setup()
 require("config.python")
@@ -50,9 +51,10 @@ require("lazy").setup({
   },
   performance = {
     rtp = {
-      -- netrw is replaced by the snacks explorer; the rest are archive and
+      -- netrw, and `dir` from Neovim 0.13, are replaced by the snacks explorer; the rest are archive and
       -- tutorial helpers this config never uses.
       disabled_plugins = {
+        "dir",
         "gzip",
         "netrwPlugin",
         "rplugin",

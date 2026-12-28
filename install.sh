@@ -1003,7 +1003,7 @@ sync_neovim() {
     die "Treesitter returned an invalid result: $parser_out"
   fi
 
-  # The LSP stack is lazy-loaded on BufReadPre so the dashboard stays fast,
+  # The LSP stack is lazy-loaded on BufReadPre so opening a folder stays fast,
   # which means a headless run with no file never loads it and Mason installs
   # nothing. Load it explicitly here, otherwise the first real edit silently
   # spends minutes downloading language servers.

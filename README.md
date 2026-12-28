@@ -60,8 +60,8 @@ what it sets up, and what to install by hand on an unsupported platform.
 ### SSH and icons
 
 SSH sessions start in plain-icon mode because Neovim runs on the server and cannot detect the
-font selected by the client terminal. Run the **View: Toggle icons** action, choose **Toggle icons** with `i` on
-the dashboard, or run `:Icons` to switch for the current Neovim process. Nothing is saved.
+font selected by the client terminal. Run the **View: Toggle icons** action, or `:Icons`, to switch
+for the current Neovim process. Nothing is saved.
 
 Use `:Icons nerd` or `:Icons plain` to select a mode directly. To override the SSH default before
 startup, use `NVIM_ICONS=nerd nvim` (or `NVIM_ICONS=plain nvim`).
@@ -192,7 +192,7 @@ lua/config/
   tools.lua               formatters/linters for Mason (read by install.sh)
   python.lua              venv auto-detection, :UvSync / :UvAdd / :UvRun / :RuffCheck
 lua/plugins/
-  snacks.lua              picker, explorer, dashboard, terminal, notifier, GitHub
+  snacks.lua              picker, explorer, terminal, notifier, GitHub
   run.lua                 overseer (tasks), nvim-dap + nvim-dap-view, neotest
   ui.lua                  lualine (the status bar), dropbar, treesitter-context, which-key,
                           tiny-cmdline (floating command line), smear-cursor
@@ -208,6 +208,14 @@ lua/plugins/
 tests/
   ide.lua                 self-check for the shortcuts, run configurations and git
 ```
+
+## Opening a folder
+
+`nvim` opens the folder you are in: its files on the left, an empty editor beside them. `nvim some/folder`
+opens that one. Arrow keys and Enter open a file; `/` filters the list.
+
+To continue where you left off, run **File: Restore session**. To switch folders, **File: Open folder**
+or **File: Recent projects**.
 
 ## Shortcuts
 
@@ -570,5 +578,5 @@ columns, not the absolute numbers: a real terminal is slower.
 | `nvim file.py` | 111 ms | 111 ms |
 
 The LSP chain — mason-lspconfig, blink.cmp — is deferred to `BufReadPre`, so
-opening the dashboard never pays for it. The debugger, test runner and task runner load on first use. Profile with `:Lazy profile` or
+opening a folder never pays for it. The debugger, test runner and task runner load on first use. Profile with `:Lazy profile` or
 `nvim --startuptime /tmp/st.log`.

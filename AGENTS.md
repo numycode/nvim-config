@@ -94,7 +94,7 @@ lua/config/
   tools.lua             Mason formatters/linters        <- also read by install.sh
   python.lua            venv auto-detection, :UvSync / :UvAdd / :UvRun / :RuffCheck
   preview.lua           live-preview state shared by the Live button and the Preview actions
-  folder.lua            dashboard "Open folder": native dialog, :cd, session or explorer
+  folder.lua            opens the folder at startup; "Open folder": native dialog, :cd, session or explorer
 lua/plugins/            one file per concern; lazy.nvim specs
 tests/ide.lua           self-check for actions.lua and run.lua
 ```
@@ -486,16 +486,8 @@ with a real filename, so dropbar's `enable` passed it and set
 `enable` is not enough to rely on — dropbar also attaches on `BufEnter` and `FileType`, so the
 race is not one to win by registration order. `ui.lua` excludes the filetype by name instead.
 
-**The dashboard's `preset.keys` replaces upstream's list wholesale, and this config's copy had
-lost every icon.** Seven of the eight entries carried `icon = " "` — one ASCII space, no glyph,
-measured as 10 bytes per field against 14 for the one real one (Lazy's `󰒲`, U+F04B2), and blank
-in the original commit. Upstream ships glyphs (`snacks/dashboard.lua:94-101`); they were dropped
-when the block was copied. Restored 2026-07-30 to U+F002, F15B, F022, F0C5, F423, E348, F426, and
-`Open folder` uses U+F024B, the same folder glyph as the tabline's Files button.
-
 Check icons by **codepoint**, never by eye: in a terminal without the Nerd Font a PUA glyph and a
-space look identical, which is how seven blanks survived. Read the rendered dashboard buffer back
-and assert every row is the same width — measured 130 for all nine after the fix.
+space look identical, which is how seven blank ones once survived.
 
 **A chooser table needs its desktop preference and its fallback order kept apart.**
 `config.folder`'s `DIALOGS` is scanned twice: first for an entry whose `desktop` matches
@@ -503,13 +495,12 @@ and assert every row is the same width — measured 130 for all nine after the f
 *fallback* order, and the generic GTK zenity has to come first. Measured on the first run of that
 table with kdialog leading: `XDG_CURRENT_DESKTOP=GNOME` still selected `kdialog`.
 
-**persistence.nvim is not loaded on the dashboard, and requiring it is what loads it.** It is
-`event = "BufReadPre"`, so on a bare start screen `Config.options.dir` is empty and `current()`
+**persistence.nvim is not loaded before the first file, and requiring it is what loads it.** It is
+`event = "BufReadPre"`, so in a fresh `nvim` `Config.options.dir` is empty and `current()`
 cannot resolve; a plain `require("persistence")` runs its `config` through lazy.nvim's require
 hook synchronously and fixes that. The require must come **after** the `:cd` — `current()` is
 built from `getcwd()` plus `git branch --show-current` run in the process's cwd
-(`persistence/init.lua:11-21`). Note the knock-on: a dashboard that has opened a folder *has*
-persistence loaded, so quitting now saves a session where a bare dashboard saved nothing.
+(`persistence/init.lua:11-21`).
 
 **An open snacks explorer re-roots itself on `:cd` — do not close and reopen it.**
 `picker.list.win:on("DirChanged", ...)` (`picker/source/explorer.lua:83-90`) calls
@@ -519,14 +510,12 @@ so it is registered globally with `*`. Measured across two `config.folder.enter(
 explorer throughout, root following the cwd. The only thing to guard is opening a *second* one,
 which the `Snacks.picker.get({ source = "explorer" })[1]` test in `ui.lua:287` already does.
 
-**Opening the explorer from the dashboard leaves a tabline above the splash.** `showtabline` goes
-0 → 2 because the `BufEnter` autocmd in `tabs.lua` fires for the
-sidebar's buffer. Measured under a 200x50 pty, both from `<leader>e` and from the dashboard's
-`Open folder`, so it is pre-existing and not that feature's doing. The fix, if ever wanted, is
-not a filetype blacklist but keying that autocmd on "is any window still showing a
-`snacks_dashboard` buffer".
+**There is no start screen.** A `VimEnter` autocmd in `folder.lua` opens the explorer when Neovim starts
+blank, and leaves files, piped text and `+commands` alone. `nvim folder` is shown by Snacks' netrw
+replacement; the autocmd only changes directory. Neovim 0.13 has a directory view of its own
+(`plugin/dir.lua`), disabled in `init.lua` beside netrw. With no file open the tab bar has zero tabs.
 
-**A pty driver that blocks in `os.read` never delivers a keypress on schedule.** An idle dashboard
+**A pty driver that blocks in `os.read` never delivers a keypress on schedule.** An idle editor
 emits no output, so a `while: read()` loop sits inside the read past the send time and only writes
 the key when something else happens to redraw. Measured: `o` never took, `after cwd` was unchanged,
 and it looked exactly like an unbound key — while `maparg("o", ...).buffer` was `1` the whole time.
@@ -1145,7 +1134,10 @@ accumulated *handlers* are nearly free: 1/3/5 starts gave 134.7/138.4/143.3µs a
 ~2µs each, not the ~16µs each they would cost if they multiplied. They early-return, because
 `send_scroll` sets `cursor_line` and copies 2..N find it already equal.
 
-## Handoff: the dashboard's "Open folder"
+## Handoff: "Open folder"
+
+The dashboard this was built for was removed on 2026-12-28; the action is **File: Open folder**. Rows
+below that name the dashboard describe the old entry.
 
 Added 2026-07-30. `lua/config/folder.lua` plus one entry in `snacks.lua`'s `preset.keys` (`o`).
 Asks the desktop for a directory, `:cd`s the whole editor into it, then restores that folder's
@@ -1247,11 +1239,11 @@ choice. The mode is process-local and is never persisted.
 `lua/config/icons.lua` is the source of truth. It owns the current mode, keeps
 `vim.g.have_nerd_font` synchronized for consumers that still inspect it, and emits the
 `User IconsChanged` event only when the value changes. User controls are `:Icons`,
-`:Icons nerd`, `:Icons plain`, `Space, u, i`, and `i` on the dashboard. UI code should read
+`:Icons nerd`, `:Icons plain`, and **View: Toggle icons**. UI code should read
 `config.icons.enabled()` or `config.icons.get(nerd, plain)` at render time rather than cache the
 startup value.
 
-The mode currently covers lualine, the tab bar, dialogs, Blink completion kinds, the Snacks dashboard and
+The mode currently covers lualine, the tab bar, dialogs, Blink completion kinds and
 all Snacks picker icon groups. Active pickers are updated and refreshed in place. Plain picker
 mode is not just `icons.files.enabled = false`: Snacks also carries private-use glyphs in its
 prompt, Git, diagnostics, LSP, keymap, undo and kind tables. `snacks.lua` captures the fully
@@ -1268,22 +1260,11 @@ Two plugin constraints are deliberate:
   mode delegates to `which-key.view.format`, while plain mode spells special keys as `Ctrl-S`,
   `Enter`, `Escape`, and so on. Vim notation is still not user-facing prose.
 
-Dashboard toggling has an easy stacking bug. `Snacks.dashboard.update()` already rerenders every
-open dashboard. Calling `Snacks.dashboard()` afterwards opens a new floating dashboard over the
-startup dashboard. Dashboard actions receive their dashboard instance; Snacks closes a floating
-dashboard before invoking the action and leaves `dashboard.win == nil`, while the startup
-dashboard retains its window. `toggle_dashboard_icons()` uses that distinction: update the startup
-dashboard in place, but reopen exactly once when a floating dashboard was closed. The
-dashboard-local `Space, u, i` mapping passes no action instance and updates its current dashboard
-in place.
-
 ### Measured
 
 | Claim | How it was established |
 | --- | --- |
 | Startup defaults and overrides | Clean local and SSH headless starts; SSH plus `NVIM_ICONS=nerd` resolved to Nerd mode |
-| Startup dashboard does not stack | 200x50 PTY, two `i` toggles: same buffer after each and exactly one `snacks_dashboard` buffer throughout |
-| Floating dashboard still works | Manual floating dashboard action closed its old buffer and reopened exactly one dashboard |
 | Diagnostics picker is plain-safe | Real buffer diagnostic plus active `diagnostics_buffer` picker: prompt/icon config and rendered lines/extmarks contained zero PUA glyphs |
 | Active picker round trip | The same diagnostics picker and the same explorer changed plain → Nerd (PUA present) → plain (zero PUA) without reopening |
 | Which-key is plain-safe | Actual popup under a sized PTY rendered with zero PUA glyphs |
@@ -1292,8 +1273,7 @@ in place.
 
 PUA checks must scan U+E000–F8FF, U+F0000–FFFFD and U+100000–10FFFD by codepoint. Scan extmark
 virtual text as well as buffer lines: pickers and popups do not necessarily store every visible
-glyph in ordinary lines. Use a real, explicitly sized PTY for dashboard and which-key behavior;
-headless startup never opens the dashboard and which-key completes its normal initialization on
+glyph in ordinary lines. Use a real, explicitly sized PTY for which-key behavior: it completes its normal initialization on
 `VimEnter`. No screenshot was taken, so visual polish beyond alignment and glyph safety remains
 unverified.
 

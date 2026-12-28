@@ -122,6 +122,8 @@ local ok, err = xpcall(function()
   equal(fit({ 10, 10, 10, 10 }, 4, 25), { 3, 4 }, "tabs beside the last one")
   equal(fit({ 50 }, 1, 20), { 1, 1 }, "the current tab always shows")
   equal(fit({}, 1, 20), { 1, 1 }, "no tabs")
+  vim.cmd("silent! %bwipeout!")
+  assert(not require("config.tabs").render():find("Untitled"), "no tab for the blank window")
 
   -- Dialog buttons: the shortcut letter, and the bytes that get the button colour.
   local buttons, row = require("config.dialog").buttons("Commit &all\n&Cancel")
