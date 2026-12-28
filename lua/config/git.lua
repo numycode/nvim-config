@@ -203,8 +203,8 @@ local panel
 -- One draft for the session, so closing the window never loses a message.
 local message_buf
 local amend = false
--- Only the ticks the user changed, by full path. New files start unticked.
-local ticks = {}
+-- Only the ticks the user changed, by repository and path. New files start unticked.
+local ticks = vim.defaulttable()
 
 local list_ns = vim.api.nvim_create_namespace("commit_list")
 
@@ -239,7 +239,7 @@ function M.parse_status(output)
 end
 
 local function ticked(change)
-  local choice = ticks[vim.fs.joinpath(panel.dir, change.path)]
+  local choice = rawget(ticks[panel.dir], change.path)
   if choice == nil then
     return change.kind ~= "?"
   end
@@ -333,7 +333,7 @@ local function selected() return panel and panel.rows[vim.api.nvim_win_get_curso
 local function toggle_tick()
   local change = selected()
   if panel and change then
-    ticks[vim.fs.joinpath(panel.dir, change.path)] = not ticked(change)
+    ticks[panel.dir][change.path] = not ticked(change)
     draw_list()
   end
 end
@@ -651,11 +651,7 @@ function M.commit(on_done)
         if panel == mine then
           amend = false -- else it is the choice made in a window opened since
         end
-        for path in pairs(ticks) do
-          if vim.startswith(path, r.dir .. "/") then
-            ticks[path] = nil
-          end
-        end
+        ticks[r.dir] = nil
         if get_message() == text then
           set_message("")
         end
@@ -760,7 +756,7 @@ function NvimGit.tick_all()
   if panel then
     local all = vim.iter(panel.changes):all(ticked)
     for _, change in ipairs(panel.changes) do
-      ticks[vim.fs.joinpath(panel.dir, change.path)] = not all
+      ticks[panel.dir][change.path] = not all
     end
     draw_list()
   end
