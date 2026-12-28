@@ -185,6 +185,8 @@ local WIDTH = 40
 ---@field path string relative to the repository
 ---@field from? string the old name of a renamed file
 ---@field kind "M"|"A"|"D"|"R"|"?"|"U"
+---@field staged boolean in the index
+---@field unstaged boolean edited since, or not in the index at all
 
 ---@class config.git.Panel
 ---@field dir string repository
@@ -214,15 +216,16 @@ function M.parse_status(output)
   local i = 1
   while fields[i] and fields[i] ~= "" do
     local x, y, path = fields[i]:match("^(.)(.) (.*)$")
-    local change = { path = path }
+    local change = { path = path, staged = x ~= " " and x ~= "?", unstaged = y ~= " " }
     if x .. y == "??" then
       change.kind = "?"
     elseif x == "U" or y == "U" or x .. y == "AA" or x .. y == "DD" then
       change.kind = "U"
-    elseif x == "R" or x == "C" then
-      change.kind = x == "R" and "R" or "A"
+    elseif (x .. y):find("[RC]") then -- in the second column after `git add -N`
+      local renamed = (x .. y):find("R") ~= nil
+      change.kind = renamed and "R" or "A"
       i = i + 1
-      change.from = x == "R" and fields[i] or nil
+      change.from = renamed and fields[i] or nil
     elseif x == "A" then
       change.kind = "A"
     else
@@ -558,6 +561,7 @@ function M.commit(on_done)
     M.window()
     return
   end
+  local mine = panel
   local r = setmetatable({ dir = panel.dir }, Repo)
   local text = get_message()
   if text == "" then
@@ -578,17 +582,41 @@ function M.commit(on_done)
       return
     end
     local merging = r:operation() == "merge"
-    local paths, new, left = {}, {}, 0
+    local paths, new, edited, left = {}, {}, {}, 0
+    local kept, others -- a file git is to forget but that is still there; anything staged but not ticked
     for _, change in ipairs(panel.changes) do
       if ticked(change) then
         vim.list_extend(paths, { change.path, change.from })
         if change.kind == "?" then
           new[#new + 1] = change.path
         end
+        if change.unstaged then
+          vim.list_extend(edited, { change.path, not change.staged and change.from or nil })
+        end
+        local gone = change.staged and (change.from or change.kind == "D" and change.path)
+        if gone and vim.uv.fs_lstat(vim.fs.joinpath(r.dir, gone)) then
+          kept = gone
+        end
       elseif change.kind == "?" then
         left = left + 1
+      elseif change.staged then
+        others = change.path
       end
     end
+    if kept and others and not merging then
+      notify(
+        ("%s is removed from git but still in the folder, so it can only be committed together with every staged file.\nTick %s too, or untick %s."):format(
+          kept,
+          others,
+          kept
+        ),
+        vim.log.levels.WARN
+      )
+      return
+    end
+    -- Git only accepts a merge whole, and --only would read a removed file back
+    -- in from the folder. These commit what is staged, plus the ticked edits.
+    local whole = merging or kept ~= nil
     if #paths == 0 and not amending and not merging then
       local empty = #panel.changes == 0
       notify(empty and "Nothing to commit." or "Tick the files to commit first: click the box beside a name.")
@@ -608,12 +636,18 @@ function M.commit(on_done)
       if amending then
         args[#args + 1] = "--amend"
       end
-      -- Git only accepts a merge whole. Otherwise --only leaves out anything
-      -- staged from the terminal that is not ticked.
-      args[#args + 1] = merging and "--all" or "--only"
-      with_paths(args, merging and {} or paths, function()
-        amend = false
-        ticks = {}
+      if not whole then
+        args[#args + 1] = "--only" -- leaves out anything staged from the terminal that is not ticked
+      end
+      with_paths(args, whole and {} or paths, function()
+        if panel == mine then
+          amend = false -- else it is the choice made in a window opened since
+        end
+        for path in pairs(ticks) do
+          if vim.startswith(path, r.dir .. "/") then
+            ticks[path] = nil
+          end
+        end
         if get_message() == text then
           set_message("")
         end
@@ -630,8 +664,9 @@ function M.commit(on_done)
       end)
     end
 
-    if #new > 0 then
-      with_paths({ "add" }, new, commit)
+    local add = whole and edited or new
+    if #add > 0 then
+      with_paths({ "add" }, add, commit)
     else
       commit()
     end

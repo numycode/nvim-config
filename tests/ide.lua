@@ -130,13 +130,15 @@ local ok, err = xpcall(function()
   equal(#rows, 8, "six steps, aaa and main")
   assert(rows[7][1]:find("aaa", 1, true), "the first branch is listed")
 
-  equal(git.parse_status(" M a b.txt\0R  new\0old\0?? app/[id].tsx\0UU both\0 D gone\0A  added\0"), {
-    { path = "a b.txt", kind = "M" },
-    { path = "new", from = "old", kind = "R" },
-    { path = "app/[id].tsx", kind = "?" },
-    { path = "both", kind = "U" },
-    { path = "gone", kind = "D" },
-    { path = "added", kind = "A" },
+  local status = " M a b.txt\0R  new\0old\0 R to\0from\0?? app/[id].tsx\0UU both\0 D gone\0A  added\0"
+  equal(git.parse_status(status), {
+    { path = "a b.txt", kind = "M", staged = false, unstaged = true },
+    { path = "new", from = "old", kind = "R", staged = true, unstaged = false },
+    { path = "to", from = "from", kind = "R", staged = false, unstaged = true },
+    { path = "app/[id].tsx", kind = "?", staged = false, unstaged = true },
+    { path = "both", kind = "U", staged = true, unstaged = true },
+    { path = "gone", kind = "D", staged = false, unstaged = true },
+    { path = "added", kind = "A", staged = true, unstaged = false },
   }, "changed files")
   equal(git.parse_status(""), {}, "no changed files")
 

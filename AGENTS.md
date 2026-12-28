@@ -274,7 +274,9 @@ hides. Use `files.save_all()`, which also reports what could not be saved.
 
 **Git goes through `config/git.lua` and nothing else.** gitsigns draws the gutter; the Commit window
 and its side-by-side diff are ours, and commit exactly the ticked files with `git commit --only`,
-leaving the index alone (a merge is committed whole, as git requires). Anything that runs after a git
+leaving the index alone. Two cases commit the index plus the ticked edits instead: a merge, which git
+only takes whole, and a file removed with `git rm --cached` that is still on disk, which `--only`
+would add back. Anything that runs after a git
 command keeps the `Repo` it started with, since the user may have changed folders meanwhile. Read
 file names with `-z`, as git quotes `café.txt` otherwise, and pass them after `--literal-pathspecs`,
 as `[id].tsx` is a pattern otherwise. Every operation is a plain `git` command run by

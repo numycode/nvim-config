@@ -822,7 +822,10 @@ update_repo() {
     warn "Your locally changed lockfiles were replaced; 'git stash list' in $CONFIG_DIR has them."
     return 0
   fi
-  git -C "$CONFIG_DIR" stash pop -q --index ||
+  # Not 'pop --index': that also replays what else is staged, and fails on it.
+  { git -C "$CONFIG_DIR" restore --source='stash@{0}^2' --staged -- "${locks[@]}" &&
+    git -C "$CONFIG_DIR" restore --source='stash@{0}' --worktree -- "${locks[@]}" &&
+    git -C "$CONFIG_DIR" stash drop -q; } ||
     warn "Your lockfile changes are in 'git stash list' in $CONFIG_DIR; they could not be put back."
   return 1
 }

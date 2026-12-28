@@ -59,13 +59,10 @@ local runners = {
 
 --- The window holding the file being worked on, even when a tool window has focus.
 local function editor_window()
-  local wins = vim.api.nvim_tabpage_list_wins(0)
-  table.insert(wins, 1, vim.api.nvim_get_current_win())
-  for _, win in ipairs(wins) do
-    local buf = vim.api.nvim_win_get_buf(win)
-    if vim.bo[buf].buftype == "" and vim.api.nvim_buf_get_name(buf) ~= "" then
-      return win, buf
-    end
+  local win = require("config.tabs").editor_window()
+  local buf = win and vim.api.nvim_win_get_buf(win)
+  if buf and vim.api.nvim_buf_get_name(buf) ~= "" then
+    return win, buf
   end
 end
 

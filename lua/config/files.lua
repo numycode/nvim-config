@@ -68,12 +68,12 @@ function M.new_file()
       return
     end
     if not is_folder then
-      local file, err = io.open(path, "w")
+      local file, err = vim.uv.fs_open(path, "wx", 438) -- 0666; fails if it exists by now
       if not file then
         notify(err or "Could not create the file.", vim.log.levels.ERROR)
         return
       end
-      file:close()
+      vim.uv.fs_close(file)
       require("config.tabs").open(vim.fn.bufadd(path))
       vim.bo.buflisted = true
     end
@@ -140,17 +140,30 @@ function M.delete()
     notify("Choose a file first.", vim.log.levels.WARN)
     return
   end
+  -- The open tabs of what goes: the file itself, or everything in the folder.
+  local function tabs(path)
+    return vim.tbl_filter(function(buf)
+      local name = vim.api.nvim_buf_get_name(buf)
+      return vim.bo[buf].buftype == "" and (name == path or vim.startswith(name, path .. "/"))
+    end, vim.api.nvim_list_bufs())
+  end
+  local unsaved = vim.iter(paths):map(tabs):flatten():any(function(buf) return vim.bo[buf].modified end)
   local trash = vim.iter(actions.get_trash_cmds("")):any(function(cmd) return vim.fn.executable(cmd[1]) == 1 end)
   local what = #paths == 1 and short(paths[1]) or #paths .. " files"
   local question = trash and ("Move %s to the trash?"):format(what)
     or ("Delete %s for good?\nThere is no trash here."):format(what)
-  if vim.fn.confirm(question, "&Delete\n&Cancel", trash and 1 or 2) ~= 1 then
+  if unsaved then
+    question = question .. "\nIt has unsaved changes, and those will be lost."
+  end
+  if vim.fn.confirm(question, "&Delete\n&Cancel", trash and not unsaved and 1 or 2) ~= 1 then
     return
   end
   for _, path in ipairs(paths) do
     local ok, err = actions.trash(path)
     if ok then
-      Snacks.bufdelete({ file = path, force = true })
+      for _, buf in ipairs(tabs(path)) do
+        Snacks.bufdelete({ buf = buf, force = true })
+      end
     else
       notify(("Could not delete %s\n%s"):format(short(path), err), vim.log.levels.ERROR)
     end

@@ -39,14 +39,20 @@ function M.list()
   return vim.list_extend(first, vim.tbl_filter(function(buf) return not pinned[buf] end, kept))
 end
 
---- An ordinary window with a file in it, the current one if it is.
+local function is_editor(win)
+  return vim.api.nvim_win_is_valid(win)
+    and vim.api.nvim_win_get_config(win).relative == ""
+    and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
+end
+
+--- An ordinary window with a file in it: the current one, else the last one used.
 ---@return integer|nil
 function M.editor_window()
   local wins = vim.api.nvim_tabpage_list_wins(0)
+  table.insert(wins, 1, vim.t.last_editor or 0)
   table.insert(wins, 1, vim.api.nvim_get_current_win())
   for _, win in ipairs(wins) do
-    local plain = vim.api.nvim_win_get_config(win).relative == ""
-    if plain and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == "" then
+    if is_editor(win) then
       return win
     end
   end
@@ -201,9 +207,20 @@ _G.NvimTabs = {
 function M.setup()
   vim.o.tabline = "%!v:lua.NvimTabs.render()"
   vim.o.showtabline = 2
+  local group = vim.api.nvim_create_augroup("tabs", { clear = true })
   vim.api.nvim_create_autocmd("DiagnosticChanged", {
-    group = vim.api.nvim_create_augroup("tabs", { clear = true }),
+    group = group,
     callback = function() vim.cmd.redrawtabline() end,
+  })
+  vim.api.nvim_create_autocmd("WinLeave", {
+    group = group,
+    desc = "Remember which split was used last",
+    callback = function()
+      local win = vim.api.nvim_get_current_win()
+      if is_editor(win) then
+        vim.t.last_editor = win
+      end
+    end,
   })
 end
 
