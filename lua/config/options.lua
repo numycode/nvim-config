@@ -6,6 +6,7 @@ opt.clipboard = "unnamedplus"
 opt.completeopt = { "menu", "menuone", "noselect" }
 opt.confirm = true
 opt.cursorline = true
+opt.fillchars = { eob = " " }
 opt.expandtab = true
 opt.ignorecase = true
 opt.inccommand = "split"

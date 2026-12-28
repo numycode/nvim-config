@@ -129,22 +129,16 @@ end
 -- Click labels can only call global functions.
 _G.NvimGit = {}
 
--- The diff colours, with text that stays readable in a window without focus.
-local function button_colors()
-  local text = vim.api.nvim_get_hl(0, { name = "Normal", link = false }).fg
-  for name, source in pairs({ [""] = "CursorLine", Green = "DiffAdd", Red = "DiffDelete", Blue = "DiffChange" }) do
-    local bg = vim.api.nvim_get_hl(0, { name = source, link = false }).bg
-    vim.api.nvim_set_hl(0, "GitButton" .. name, { fg = text, bg = bg })
-  end
-end
-
----@param buttons { [1]: string, [2]: string, [3]: string }[] function name, label, highlight
+---@param buttons { [1]: string, [2]: string, [3]: string }[] function name, label, pill
 local function bar(buttons)
   return table.concat(
     vim.tbl_map(
-      function(button) return ("%%@v:lua.NvimGit.%s@%%#%s# %s %%*%%X"):format(button[1], button[3], button[2]) end,
+      function(button)
+        return ("%%@v:lua.NvimGit.%s@%s%%X"):format(button[1], require("config.look").pill(button[2], button[3]))
+      end,
       buttons
-    )
+    ),
+    " "
   ) .. "%<"
 end
 
@@ -174,9 +168,9 @@ local function draw_message_bar()
   local win = message_window()
   if win then
     vim.wo[win][0].winbar = bar({
-      { "commit", amend and "✓ Amend" or "✓ Commit", "GitButtonGreen" },
-      { "commit_and_push", "✓ and push", "GitButtonGreen" },
-      { "amend", amend and "☑ Amend" or "☐ Amend", "GitButton" },
+      { "commit", amend and "✓ Amend" or "✓ Commit", "Green" },
+      { "commit_and_push", "✓ and push", "Green" },
+      { "amend", amend and "☑ Amend" or "☐ Amend", "Soft" },
     })
   end
 end
@@ -224,9 +218,9 @@ local function dress_panel(panel_buf)
   end
   vim.w[panel].git_commit_panel = true
   vim.wo[panel][0].winbar = bar({
-    { "stage", "Stage/unstage", "GitButton" },
-    { "stage_all", "Stage all", "GitButton" },
-    { "discard", "Discard", "GitButtonRed" },
+    { "stage", "Stage", "Soft" },
+    { "stage_all", "Stage all", "Soft" },
+    { "discard", "Discard", "Red" },
   })
 
   -- Without nowait each tick would wait to see whether it is Space Space.
@@ -876,14 +870,14 @@ local function scan(buf)
     if #conflicts > 0 then
       local function short(label) return vim.fn.strcharpart(label, 0, 20):gsub("%%", "%%%%") end
       vim.wo[win][0].winbar = bar({
-        { "next_conflict", ("%d conflict%s: next"):format(#conflicts, #conflicts == 1 and "" or "s"), "GitButton" },
-        { "keep_yours", "Keep upper (" .. short(conflicts[1].yours) .. ")", "GitButtonBlue" },
-        { "keep_theirs", "Keep lower (" .. short(conflicts[1].theirs) .. ")", "GitButtonGreen" },
-        { "keep_both", "Keep both", "GitButton" },
-        { "compare", "Side by side", "GitButton" },
+        { "next_conflict", ("%d conflict%s: next"):format(#conflicts, #conflicts == 1 and "" or "s"), "Soft" },
+        { "keep_yours", "Keep upper (" .. short(conflicts[1].yours) .. ")", "Blue" },
+        { "keep_theirs", "Keep lower (" .. short(conflicts[1].theirs) .. ")", "Green" },
+        { "keep_both", "Keep both", "Soft" },
+        { "compare", "Side by side", "Soft" },
       })
     elseif had then
-      vim.wo[win][0].winbar = bar({ { "save", "All resolved: save the file to finish", "GitButtonGreen" } })
+      vim.wo[win][0].winbar = bar({ { "save", "All resolved: save the file to finish", "Green" } })
     end
   end
 end
@@ -1019,7 +1013,6 @@ end
 
 function M.setup()
   local group = vim.api.nvim_create_augroup("git_conflicts", { clear = true })
-  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = button_colors })
   vim.api.nvim_create_autocmd({ "BufReadPost", "BufWinEnter", "FileChangedShellPost" }, {
     group = group,
     callback = function(event) scan(event.buf) end,

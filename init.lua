@@ -5,8 +5,11 @@ vim.g.maplocalleader = "\\"
 
 require("config.icons").setup()
 require("config.options")
+require("config.look").setup()
+require("config.dialog").setup()
 require("config.keymaps")
 require("config.actions").setup()
+require("config.tabs").setup()
 require("config.autocmds")
 require("config.git").setup()
 require("config.python")

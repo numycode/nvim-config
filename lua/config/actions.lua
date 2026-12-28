@@ -203,9 +203,9 @@ M.list = {
   { "File: Rename file", function() Snacks.rename.rename_file() end },
   { "File: Close tab", function() Snacks.bufdelete() end, linux = "<C-F4>", mac = "<M-w>" },
   { "File: Close other tabs", function() Snacks.bufdelete.other() end },
-  { "File: Pin tab", cmd("BufferLineTogglePin") },
-  { "File: Next tab", cmd("BufferLineCycleNext"), linux = "<M-Right>", mac = "<M-}>", mode = "n" },
-  { "File: Previous tab", cmd("BufferLineCyclePrev"), linux = "<M-Left>", mac = "<M-{>", mode = "n" },
+  { "File: Pin tab", call("config.tabs", "pin") },
+  { "File: Next tab", call("config.tabs", "cycle", 1), linux = "<M-Right>", mac = "<M-}>", mode = "n" },
+  { "File: Previous tab", call("config.tabs", "cycle", -1), linux = "<M-Left>", mac = "<M-{>", mode = "n" },
   {
     "File: Settings (this config)",
     function() Snacks.picker.files({ cwd = vim.fn.stdpath("config") }) end,
@@ -385,6 +385,8 @@ M.list = {
   { "Window: Close split", cmd("close") },
 
   { "View: Color scheme", pick("colorschemes") },
+  { "View: Toggle transparent background", call("config.look", "toggle_transparency") },
+  { "View: Toggle animations", call("config.look", "toggle_animations") },
   { "View: Toggle icons", function() require("config.icons").toggle() end },
   { "View: Toggle inlay hints", toggle("inlay_hints") },
   { "View: Toggle soft wrap", toggle("option", "wrap") },
@@ -488,22 +490,69 @@ _G.NvimIde = {
   click = function(i) M.list[i][2]() end,
 }
 
-local function source(category)
+--- What someone is most likely after right now, for the top of the palette.
+---@return string[]
+local function suggested()
+  local names = { "Search: Everywhere", "Go to: File", "Search: Find in files" }
+  if vim.bo.buftype == "" and vim.api.nvim_buf_get_name(0) ~= "" then
+    table.insert(names, 1, "Run: Run")
+    if #vim.diagnostic.get(0) > 0 then
+      table.insert(names, 1, "Code: Show actions")
+    end
+    if vim.b.gitsigns_status and vim.b.gitsigns_status ~= "" then
+      table.insert(names, 1, "Git: Commit")
+    end
+  else
+    table.insert(names, "Go to: Recent files")
+  end
+  return names
+end
+
+---@param category? string only this category
+---@param mixed? boolean the rows are sorted in with other results, so each names its category
+local function source(category, mixed)
   local visual = is_visual(mode())
   local items = {}
+  local group
+  local function add(action, heading)
+    items[#items + 1] = {
+      -- A suggestion is a repeat of a row further down, so typing hides it:
+      -- its text matches nothing.
+      text = heading and "" or action[1],
+      name = action[1],
+      heading = heading or action[1]:match("^(.-): "),
+      first = (heading or action[1]:match("^(.-): ")) ~= group,
+      shortcut = M.shortcut(action[1]),
+      preview = { text = action[1] .. "\n" .. M.shortcut(action[1]), ft = "text", loc = false },
+    }
+    group = items[#items].heading
+  end
+  if category == nil and not mixed then
+    for _, name in ipairs(suggested()) do
+      add(M.list[index[name]], "Suggested")
+    end
+  end
   for _, action in ipairs(M.list) do
     if vim.startswith(action[1], category or "") then
-      local shortcut = M.shortcut(action[1])
-      items[#items + 1] = {
-        text = action[1],
-        shortcut = shortcut,
-        preview = { text = action[1] .. "\n" .. shortcut, ft = "text", loc = false },
-      }
+      add(action)
     end
   end
   return {
     finder = function() return items end,
-    format = function(item) return { { item.text }, { "  " }, { item.shortcut, "Comment" } } end,
+    format = function(item, picker)
+      local typed = mixed or picker.input.filter.pattern ~= ""
+      local heading = (typed or item.first) and item.heading or ""
+      return {
+        { ("%-11s"):format(heading), typed and "LookMuted" or "LookAccent" },
+        { item.heading == "Suggested" and item.name or (item.name:gsub("^.-: ", "")) },
+        {
+          col = 0,
+          virt_text = { { item.shortcut .. " ", "LookMuted" } },
+          virt_text_pos = "right_align",
+          hl_mode = "combine",
+        },
+      }
+    end,
     preview = "preview",
     confirm = function(picker, item)
       picker:close()
@@ -512,7 +561,7 @@ local function source(category)
           if visual then
             vim.cmd("normal! gv") -- opening the picker dropped the selection
           end
-          M.run(item.text)
+          M.run(item.name)
         end)
       end
     end,
@@ -533,7 +582,7 @@ end
 function M.search_everywhere()
   Snacks.picker.pick({
     title = "Search everywhere",
-    multi = { "buffers", "recent", "files", source() },
+    multi = { "buffers", "recent", "files", source(nil, true) },
     matcher = { cwd_bonus = true, frecency = true, sort_empty = true },
     transform = function(item, ctx)
       if item.file then

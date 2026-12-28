@@ -4,38 +4,15 @@
 -- is read during startup, and a bare `nvim` should pay for neither.
 local icons = require("config.icons")
 local actions = require("config.actions")
+local look = require("config.look")
 local preview
-
--- Custom-area highlights take literal colours rather than a highlight link, so pull
--- one from the active colorscheme instead of hardcoding a tokyonight blue.
-local function hl_fg(group)
-  local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = group, link = false })
-
-  return ok and hl.fg and string.format("#%06x", hl.fg) or nil
-end
-
--- Width of the explorer sidebar, or nil when it is closed.
-local function sidebar_width()
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    local buf = vim.api.nvim_win_get_buf(win)
-
-    if
-      vim.bo[buf].filetype == "snacks_layout_box"
-      and vim.api.nvim_win_get_config(win).relative == ""
-      and vim.api.nvim_win_get_position(win)[2] == 0
-    then
-      return vim.api.nvim_win_get_width(win)
-    end
-  end
-end
-
--- Width a tabline fragment occupies once its `%` escapes are resolved. This is how
--- bufferline sizes custom areas (bufferline/custom_area.lua), so the two agree.
-local function tabline_width(text) return vim.api.nvim_eval_statusline(text, { use_tabline = true }).width end
 
 local function filetype_label()
   local filetype = vim.bo.filetype
 
+  if vim.bo.buftype ~= "" then
+    return "" -- a tool window, whose filetype is a plugin's private name
+  end
   if filetype == "" or not icons.enabled() then
     return filetype
   end
@@ -198,14 +175,33 @@ local function gitbar_watch()
 end
 
 -- The tool window bar, JetBrains style: names along the bottom, click to toggle.
+-- All of them share one pill.
+local tool_windows = { "Run", "Debug", "Tests", "Problems", "Terminal" }
 local function tool_window_button(name)
+  local side = name == tool_windows[1] and "left" or name == tool_windows[#tool_windows] and "right" or "middle"
   return {
-    function() return name end,
+    function()
+      local before, after = side == "left" and "" or " ", side == "right" and "" or " "
+      return look.pill(before .. name .. after, "Soft", side)
+    end,
     on_click = function() actions.run("Window: " .. name) end,
     -- A narrow terminal needs the room for the file name.
     cond = function() return vim.o.columns >= 130 end,
   }
 end
+
+local mode_pills = {
+  i = "Insert",
+  v = "Visual",
+  V = "Visual",
+  ["\22"] = "Visual",
+  s = "Visual",
+  R = "Replace",
+  c = "Command",
+  t = "Terminal",
+}
+
+local function mode_pill(text) return look.pill(text, mode_pills[vim.fn.mode()] or "Normal") end
 
 return {
   {
@@ -220,27 +216,32 @@ return {
     dependencies = { "nvim-tree/nvim-web-devicons" },
     opts = {
       options = {
-        theme = "auto",
+        -- The bar itself is empty space; the pills bring their own colours.
+        theme = function()
+          local plain =
+            { fg = ("#%06x"):format(vim.api.nvim_get_hl(0, { name = "LookMuted" }).fg or 0x7a7e85), bg = "NONE" }
+          return { normal = { a = plain, b = plain, c = plain } }
+        end,
         globalstatus = true,
-        component_separators = { left = "", right = "" },
-        section_separators = { left = "", right = "" },
+        component_separators = "",
+        section_separators = "",
         disabled_filetypes = {
           statusline = { "snacks_dashboard" },
         },
       },
       sections = {
-        lualine_a = { "mode" },
+        lualine_a = { { "mode", fmt = mode_pill } },
         lualine_b = {
           -- Opens the Commit window. Hidden outside a git repo, where clicking it
           -- could only ever fail. `cond` is a plain read of the cache; see `gitbar`.
           {
-            function() return icons.get("󰊢 Commit", "Commit") end,
+            function() return look.pill(icons.get("󰊢 ", "") .. "Commit", "Soft") end,
             cond = function() return gitbar.in_repo end,
             on_click = function() require("config.git").commit() end,
           },
           {
             "branch",
-            icon = "",
+            icon = "\u{e0a0}",
             -- Clickable, like the branch widget in the JetBrains status bar.
             -- lualine wraps the component in a `%<n>@...@` click label, which
             -- only resolves because `mouse = "a"` is set in options.lua.
@@ -266,14 +267,19 @@ return {
           },
           {
             "diff",
-            symbols = { added = " ", modified = " ", removed = " " },
+            symbols = { added = "+", modified = "~", removed = "-" },
           },
         },
         lualine_c = {
-          { "filename", path = 1, symbols = { modified = " ", readonly = " " } },
+          {
+            "filename",
+            path = 1,
+            symbols = { modified = "●", readonly = "read-only" },
+            cond = function() return vim.bo.buftype == "" end,
+          },
           {
             "diagnostics",
-            symbols = { error = " ", warn = " ", info = " ", hint = " " },
+            symbols = { error = "● ", warn = "▲ ", info = "■ ", hint = "◆ " },
           },
         },
         lualine_x = {
@@ -327,8 +333,8 @@ return {
           },
           filetype_label,
         },
-        lualine_y = vim.tbl_map(tool_window_button, { "Run", "Debug", "Tests", "Problems", "Terminal" }),
-        lualine_z = { "location" },
+        lualine_y = vim.tbl_map(tool_window_button, tool_windows),
+        lualine_z = { { "location", fmt = function(text) return look.pill(vim.trim(text), "Active") end } },
       },
       extensions = { "lazy", "man", "quickfix" },
     },
@@ -344,115 +350,50 @@ return {
     end,
   },
 
-  -- Editor tabs across the top, with a JetBrains-style project button at the left.
+  -- The command line, search and yes/no questions, in a box in the middle.
   {
-    "akinsho/bufferline.nvim",
-    event = "VeryLazy",
-    dependencies = { "nvim-tree/nvim-web-devicons" },
-    init = function()
-      -- Tabs would otherwise be drawn over the dashboard splash. lualine excludes it
-      -- via `disabled_filetypes`; bufferline has no equivalent, and its own
-      -- `toggle_bufferline` re-pins `showtabline` on every redraw, overriding anything
-      -- set here. Hence `auto_toggle_bufferline = false` below: the option is ours.
-      local group = vim.api.nvim_create_augroup("bufferline-dashboard", { clear = true })
-
-      vim.api.nvim_create_autocmd("FileType", {
-        group = group,
-        pattern = "snacks_dashboard",
-        callback = function() vim.o.showtabline = 0 end,
-      })
-      vim.api.nvim_create_autocmd("BufEnter", {
-        group = group,
-        callback = function()
-          if vim.bo.filetype ~= "snacks_dashboard" then
-            vim.o.showtabline = 2
-          end
-        end,
-      })
-    end,
+    "rachartier/tiny-cmdline.nvim",
+    lazy = false,
     opts = {
-      options = {
-        mode = "buffers",
-        diagnostics = "nvim_lsp",
-        get_element_icon = function(element)
-          if not icons.enabled() then
-            return "", nil
-          end
-
-          local name = vim.fs.basename(element.path or "")
-          local extension = element.extension or vim.fn.fnamemodify(name, ":e")
-
-          return require("nvim-web-devicons").get_icon(name, extension, { default = true })
-        end,
-        buffer_close_icon = "x",
-        modified_icon = "+",
-        left_trunc_marker = "<",
-        right_trunc_marker = ">",
-        diagnostics_indicator = function(_, _, diagnostics)
-          local icons = { error = " ", warning = " " }
-          local result = ""
-
-          for level, count in pairs(diagnostics) do
-            local icon = icons[level]
-            if icon then
-              result = result .. icon .. count
-            end
-          end
-
-          return result
-        end,
-        -- Thin separators work in every terminal; the slanted defaults live in
-        -- Nerd Font's private-use area and would survive a runtime icon toggle.
-        separator_style = "thin",
-        show_buffer_close_icons = true,
-        show_close_icon = false,
-        always_show_bufferline = true,
-        auto_toggle_bufferline = false,
-        -- The project button, JetBrains style: pinned top-left, toggles the sidebar.
-        --
-        -- This deliberately replaces bufferline's `offsets` rather than using it.
-        -- A custom area is concatenated into the tabline verbatim, so a statusline
-        -- click label survives, whereas an offset sizes its text with `nvim_strwidth`
-        -- and would count the escapes as visible characters. But offsets also render
-        -- *before* custom areas, so keeping one would shove the button 41 columns
-        -- right the moment the sidebar opened -- a toggle that runs away from the
-        -- pointer. So the area does the offset's job too: pad the tabs clear of the
-        -- sidebar and draw the separator that lines up with the window split.
-        custom_areas = {
-          left = function()
-            local label = "  " .. icons.get("󰉋 ", "") .. vim.fs.basename(vim.fn.getcwd()):gsub("%%", "%%%%") .. " "
-            local areas = {
-              { text = actions.button("Window: Project", label), fg = hl_fg("Directory"), bold = true },
-            }
-            local width = sidebar_width()
-
-            if width then
-              local pad = math.max(width - tabline_width(label), 0)
-
-              -- `WinSeparator` rather than `BufferLineOffsetSeparator`: this character
-              -- continues the window split at that column, and the core group is
-              -- always defined, whereas bufferline's only exists once it has rendered.
-              areas[#areas + 1] = {
-                text = string.rep(" ", pad) .. "│",
-                fg = hl_fg("WinSeparator"),
-              }
-            end
-
-            return areas
-          end,
-          -- The run widget: which configuration, then run, debug and stop.
-          right = function()
-            local run = require("config.run")
-            return {
-              { text = actions.button("Run: Choose configuration", " " .. run.selected:gsub("%%", "%%%%") .. " ▾ ") },
-              { text = actions.button("Run: Run", " ▶ "), fg = hl_fg("DiagnosticOk") },
-              { text = actions.button("Run: Debug", " Debug "), fg = hl_fg("DiagnosticOk") },
-              { text = actions.button("Run: Stop", " ■ "), fg = hl_fg("DiagnosticError") },
-            }
-          end,
+      width = { value = "60%", min = 40, max = 88 },
+      position = { x = "50%", y = "25%" },
+      native_types = {},
+      native_dialogs = false,
+      stack_dialog = true,
+      title = {
+        enabled = true,
+        pos = "left",
+        formats = {
+          { type = "/", title = " Find in file " },
+          { type = "?", title = " Find in file " },
+          { type = ":", pattern = "^%%s/", title = " Replace in file " },
+          { type = ":", title = " Command " },
+          { title = " Input " },
         },
       },
     },
+  },
+
+  -- The cursor glides instead of jumping.
+  {
+    "sphamba/smear-cursor.nvim",
+    event = "VeryLazy",
+    opts = function()
+      return {
+        enabled = look.animate,
+        stiffness = 0.8,
+        trailing_stiffness = 0.6,
+        damping = 0.95,
+        distance_stop_animating = 0.5,
+        time_interval = 10,
+        -- Typing should feel instant.
+        smear_insert_mode = false,
+        -- The command line is a floating box, which the plugin looks for at the bottom.
+        smear_to_cmd = false,
+        -- What to fade into when the background has no colour to read.
+        transparent_bg_fallback_color = "#1e1f22",
+      }
+    end,
   },
 
   -- Breadcrumbs in the winbar: path > Class > method, clickable and navigable.

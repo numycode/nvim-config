@@ -116,6 +116,20 @@ local ok, err = xpcall(function()
   git.branches()
   equal(#rows, 3, "new branch, aaa and main")
   assert(rows[2][1]:find("aaa", 1, true), "the first branch is listed")
+  -- The tab bar: what fits around the current tab.
+  local function fit(...) return { require("config.tabs").fit(...) } end
+  equal(fit({ 10, 10, 10 }, 2, 30), { 1, 3 }, "all tabs fit")
+  equal(fit({ 10, 10, 10, 10 }, 4, 25), { 3, 4 }, "tabs beside the last one")
+  equal(fit({ 50 }, 1, 20), { 1, 1 }, "the current tab always shows")
+  equal(fit({}, 1, 20), { 1, 1 }, "no tabs")
+
+  -- Dialog buttons: the shortcut letter, and the bytes that get the button colour.
+  local buttons, row = require("config.dialog").buttons("Commit &all\n&Cancel")
+  equal({ buttons[1].label, buttons[1].key, buttons[2].key }, { "Commit all", "a", "c" }, "buttons")
+  for _, button in ipairs(buttons) do
+    equal(vim.trim(row:sub(button.inner[1] + 1, button.inner[2])), button.label, "button text")
+    equal(row:sub(button.mark + 1, button.mark + 1):lower(), button.key, "underlined letter")
+  end
 end, debug.traceback)
 
 io.stdout:write(ok and "ide: OK\n" or ("ide: FAILED " .. err .. "\n"))

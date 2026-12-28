@@ -148,6 +148,7 @@ return {
       notifier = {
         enabled = true,
         timeout = 3000,
+        margin = { top = 1, right = 2, bottom = 0 },
       },
       explorer = {
         enabled = true,
@@ -155,6 +156,22 @@ return {
       },
       picker = {
         enabled = true,
+        layouts = {
+          -- Menus and Find Action: one narrow panel a quarter of the way down, in
+          -- the same place as the command line, so the eye never has to hunt.
+          select = {
+            layout = {
+              row = 0.25,
+              width = 0.6,
+              min_width = 40,
+              max_width = 88,
+              height = 0.5,
+              title_pos = "left",
+              footer = " ↑↓ move   Enter choose   Esc close ",
+              footer_pos = "right",
+            },
+          },
+        },
         sources = {
           -- Keep the explorer docked on the left like a project tool window
           -- instead of opening as a floating picker.

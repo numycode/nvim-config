@@ -82,6 +82,9 @@ lua/config/
   actions.lua           EVERY IDE command and shortcut; also drives the palette, buttons, menu
   languages.lua         every language not in servers.lua: offer, install, enable
   run.lua               run configurations: what Run, Debug and Stop do
+  look.lua              transparency, pill shapes and colors, animations, message area
+  tabs.lua              the tab bar
+  dialog.lua            yes/no questions; replaces vim.fn.confirm
   keymaps.lua           Vim-style motions and small fixes only
   autocmds.lua          yank highlight, cursor restore, LspAttach, mkdir-on-write
   git.lua               the whole git flow: Commit window, push, pull, branches, conflicts
@@ -146,10 +149,6 @@ passed in the `format()` call would override it.
 
 **"cannot read package.json" is upstream noise** from neotest-vitest, printed for JavaScript tests when
 the working directory itself has no package.json.
-
-**Cold-starting several Neovims at once crashed bufferline once** ("index a boolean value" from its
-lazy.lua, 1 of 5 parallel first starts; 8 of 8 later starts were clean). A race on the shared
-bytecode cache would explain it, but that is not proven.
 
 **LSP is lazy-loaded on `BufReadPre`.** This keeps bare `nvim` at ~96ms. The consequence:
 a headless run with no file open never loads `mason-lspconfig`, so Mason installs nothing.
@@ -220,23 +219,28 @@ enabled explicitly via `vim.lsp.enable()`. The exception is `languages.lua`: for
 server in `servers.lua` covers, whatever Mason has installed is enabled, so installing a language
 needs no list to be kept.
 
-**`showtabline` belongs to us, not to bufferline.** `auto_toggle_bufferline = false` is set in
-`ui.lua` because bufferline's `toggle_bufferline()` runs on *every* tabline redraw and re-pins
-the option, silently reverting anything an autocmd set. That is what defeats the obvious way to
-keep tabs off the snacks dashboard — the autocmd fires, then the next redraw undoes it. With
-auto-toggling off, the `bufferline-dashboard` autocmds own the value outright.
+**The tab bar is ours (`tabs.lua`), drawn by `'tabline'` on every redraw.** It must not start a
+process or change a buffer. The project button comes first and is padded to the explorer's width, so
+that it does not move from under the pointer that just opened the explorer. Click labels only reach
+global functions, hence `_G.NvimTabs` and `_G.NvimIde.click`.
 
-**bufferline renders `offsets` *before* `custom_areas`** (`bufferline/ui.lua`, the `utils.join`
-at the end of `M.tabline`). The tabline's project button therefore cannot use an offset for the
-explorer sidebar: it would be shoved 41 columns right the moment the sidebar opened, out from
-under the pointer that just clicked it. The custom area does the offset's job instead — button,
-padding to the sidebar width, then a `│` on the split column.
+**`look.lua` paints after every color scheme.** Its `ColorScheme` autocmd clears the flat backgrounds
+and derives the pill groups (`PillSoft`, `PillActive`, one per mode) from the loaded scheme. Add a
+color there, from an existing group, and all schemes get it. lualine can ask for its theme before
+that autocmd has run (`OptionSet background` fires mid-load), so its theme function needs a fallback.
+lualine wants colors as `"#rrggbb"`; a number makes `setup()` fail and the status bar vanish without
+an error.
 
-**Only `custom_areas` can hold a clickable label.** Their text is concatenated into the tabline
-verbatim and measured with `nvim_eval_statusline`, so `%@v:lua.Fn@…%X` survives and is sized
-correctly. An `offsets` entry cannot: `get_section_text` measures with `nvim_strwidth`, which
-counts the `%` escapes as visible characters and corrupts the layout. Click labels also only
-reach global functions, hence `_G.NvimIde.click`.
+**A rounded cap is two groups.** The half circle is drawn in the pill's fill color on the bar's
+background (`Pill…Cap`), the text on the fill (`Pill…`). Use `look.pill()`; it also handles plain mode.
+
+**The command line is Neovim's `vim._core.ui2`, which is experimental**, placed by tiny-cmdline. The
+0.12 and 0.13 options differ (`target` against `targets.default`), so both are set. noice.nvim was
+rejected: with ui2 it draws two command lines, and that issue was closed as not planned.
+
+**`vim.fn.confirm` is replaced by `dialog.lua`**, for plugins too. It blocks on `getcharstr()`, so a
+probe must send its key from a timer started before the call. Neovim's own questions (`:q` with
+unsaved changes) do not go through it.
 
 **Git goes through `config/git.lua` and nothing else.** gitsigns draws the gutter, the list of
 changed files and the side-by-side diff; every operation is a plain `git` command run by
@@ -440,7 +444,7 @@ found the button at column 132 and the round trip asserted cleanly.
 
 **Winbar click labels work.** `%@v:lua.Fn@…%X` in `vim.wo[win][0].winbar` is clickable, not just
 in the tabline: `nvim_input_mouse("left", "press", "", 0, row, col)` at the button's column
-committed, with `row` from `nvim_win_get_position(win)` (measured `{1, 0}` — row 0 is bufferline's
+committed, with `row` from `nvim_win_get_position(win)` (measured `{1, 0}` — row 0 is the
 tabline). `nvim_eval_statusline(wb, { winid = win, use_winbar = true })` reports the resolved
 `.str` and a correct `.width` (96 for the commit bar), which is how to prove one is present
 without a screenshot.
@@ -516,7 +520,7 @@ explorer throughout, root following the cwd. The only thing to guard is opening 
 which the `Snacks.picker.get({ source = "explorer" })[1]` test in `ui.lua:287` already does.
 
 **Opening the explorer from the dashboard leaves a tabline above the splash.** `showtabline` goes
-0 → 2 because the `bufferline-dashboard` `BufEnter` autocmd (`ui.lua:308-315`) fires for the
+0 → 2 because the `BufEnter` autocmd in `tabs.lua` fires for the
 sidebar's buffer. Measured under a 200x50 pty, both from `<leader>e` and from the dashboard's
 `Open folder`, so it is pre-existing and not that feature's doing. The fix, if ever wanted, is
 not a filetype blacklist but keying that autocmd on "is any window still showing a
@@ -719,7 +723,7 @@ script -q /dev/null nvim some.py -c 'lua
 ' >/dev/null 2>&1; cat /tmp/n.txt
 ```
 
-To read the tabline itself, `nvim_eval_statusline(_G.nvim_bufferline(), { use_tabline = true })`
+To read the tabline itself, `nvim_eval_statusline(_G.NvimTabs.render(), { use_tabline = true })`
 returns both the visible `.str` (escapes resolved) and its `.width` — that is how to prove a
 click label is present without a screenshot, and where a column lands.
 
@@ -1247,7 +1251,7 @@ choice. The mode is process-local and is never persisted.
 `config.icons.enabled()` or `config.icons.get(nerd, plain)` at render time rather than cache the
 startup value.
 
-The mode currently covers lualine, bufferline, Blink completion kinds, the Snacks dashboard and
+The mode currently covers lualine, the tab bar, dialogs, Blink completion kinds, the Snacks dashboard and
 all Snacks picker icon groups. Active pickers are updated and refreshed in place. Plain picker
 mode is not just `icons.files.enabled = false`: Snacks also carries private-use glyphs in its
 prompt, Git, diagnostics, LSP, keymap, undo and kind tables. `snacks.lua` captures the fully
@@ -1366,13 +1370,28 @@ again on 0.13.0. Buttons were driven with emulated mouse clicks:
 
 ### Choices reviewed 2026-12-27
 
-- **lazy.nvim, not vim.pack.** 5 of 50 plugins load at start and loading the rest costs another 105-145 ms.
+- **lazy.nvim, not vim.pack.** 6 plugins load at start and loading the rest costs another 105-145 ms.
   vim.pack has no lazy loading by event, command or filetype, no dependencies and no build steps, so
   all of that would be hand-written here. lazy.nvim still gets commits. Revisit if vim.pack gains them.
 - **LuaSnip removed.** Neovim expands snippets itself and blink.cmp reads friendly-snippets directly.
 - **blink.cmp stays on v1 tags.** Its main branch has breaking changes and no tagged release yet.
-- **bufferline, which-key, persistence and todo-comments kept.** Little or no recent upstream activity
-  (bufferline: January 2025), but they work on 0.13 and nothing better maintained was found.
+- **which-key, persistence and todo-comments kept.** Little or no recent upstream activity, but they
+  work on 0.13 and nothing better maintained was found. bufferline (last commit January 2025) was
+  replaced by `tabs.lua` on 2026-12-28.
+
+### The look, measured 2026-12-28
+
+On 0.12.4 and 0.13.0 unless noted, from pty runs and screenshots drawn by xterm.js with a Nerd Font.
+
+| Claim | How it was established |
+| --- | --- |
+| Tab bar | click, middle-click close, next and previous with wrap, pin, cancelled close of a modified file, 30 files overflowing, tab pages |
+| Dialogs | Enter, Tab, Escape, the letter, Ctrl+C, a click, and a question longer than the screen |
+| Command line | search, replace, `:ls`, an error and `:q` with unsaved changes; none stopped at "Press ENTER" |
+| Buttons | project, run, chooser, tool windows, Stage all, Amend (0.12.4) |
+| Schemes | catppuccin, gruvbox-material, tokyonight and jetbrains-dark, one after the other (0.12.4) |
+| Animations | off with `SSH_CONNECTION` set, on again with the action (0.12.4) |
+| Startup | headless medians of 9: 31.0 ms bare, 111 ms with a Python file |
 
 ### Still unverified
 
@@ -1381,6 +1400,7 @@ again on 0.13.0. Buttons were driven with emulated mouse clicks:
 - Mason installing `debugpy` and `js-debug-adapter`, and a full `install.sh` run with them.
 - Shortcuts on a real Mac, or in any real terminal rather than emulated key codes.
 - Jest, and Chrome debugging.
+- How the transparent background, the rounded caps and the gliding cursor look in a real terminal.
 - The palette's hex values, which were written from memory and not compared with JetBrains.
 
 ## Style of work expected here

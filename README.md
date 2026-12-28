@@ -43,7 +43,19 @@ what it sets up, and what to install by hand on an unsupported platform.
 
 | Tool | Adds |
 | --- | --- |
-| A Nerd Font | richer UI icons; the installer uses JetBrainsMono Nerd Font by default |
+| A Nerd Font | rounded pills and richer icons; the installer uses JetBrainsMono Nerd Font by default |
+
+### Look
+
+- **The background is transparent**, so your terminal's own background shows. For a wallpaper or
+  blur, set opacity in the terminal. **View: Toggle transparent background** switches to solid
+  colors for this session; `NVIM_TRANSPARENT=0` in your shell makes that the default.
+- **The rounded ends need a Nerd Font.** Without one they show as boxes: run
+  **View: Toggle icons** for square blocks instead.
+- **The cursor glides and scrolling is smooth**, except over SSH, where it would lag.
+  **View: Toggle animations** switches that either way.
+- **The command line, search and questions open in a box** in the middle of the screen. In a
+  question, use the arrows and Enter, click a button, or press the underlined letter.
 
 ### SSH and icons
 
@@ -169,6 +181,9 @@ lua/config/
   git.lua                 the git flow: commit, push, pull, branches, conflicts
   languages.lua           every other language, installed on demand
   run.lua                 run configurations: what Run, Debug and Stop do
+  look.lua                transparency, pill shapes and colors, animations
+  tabs.lua                the tab bar: project button, open files, run widget
+  dialog.lua              yes/no questions with buttons
   keymaps.lua             Vim-style motions and small fixes
   autocmds.lua            yank highlight, cursor restore, LspAttach, mkdir-on-write
   lsp.lua                 capabilities + on_attach (buffer-local LSP motions)
@@ -179,8 +194,8 @@ lua/config/
 lua/plugins/
   snacks.lua              picker, explorer, dashboard, terminal, notifier, GitHub
   run.lua                 overseer (tasks), nvim-dap + nvim-dap-view, neotest
-  ui.lua                  lualine (branch, tool window buttons), bufferline (tabs, run widget), dropbar,
-                          treesitter-context, which-key
+  ui.lua                  lualine (the status bar), dropbar, treesitter-context, which-key,
+                          tiny-cmdline (floating command line), smear-cursor
   colorscheme.lua         jetbrains-dark (default), tokyonight, catppuccin, gruvbox-material
   completion.lua          blink.cmp (completion and snippets), autopairs
   lsp.lua                 server table, mason + mason-lspconfig
@@ -394,13 +409,14 @@ With several cursors active, Left and Right cycle between them and Escape clears
 | Target | Click |
 | --- | --- |
 | Project name (tab bar, left) | Toggles the Project window |
+| A file (tab bar) | Goes to it. `×` or a middle click closes it. `‹3` and `3›` count the files that do not fit |
 | `Current file ▾` (tab bar, right) | Chooses a run configuration |
 | `▶` `Debug` `■` (tab bar, right) | Run, debug, stop |
 | Line gutter | Toggles a breakpoint, or a fold on the fold marker |
 | Breadcrumbs | The symbol menu at that level |
 | `Commit`, branch name (status bar) | The Commit window, the branch list. Hidden outside a git repo |
 | `↑`/`↓` (status bar) | `↑` pushes, `↓` pulls; with both, it pulls first |
-| `Stage/unstage` `Stage all` `Discard` (Commit window, top) | Do that to the selected file, or to all |
+| `Stage` `Stage all` `Discard` (Commit window, top) | Do that to the selected file, or to all. `Stage` again unstages |
 | `✓ Commit` `✓ and push` `Amend` (Commit window, above the message) | Commit; with Amend ticked, change the last commit |
 | `Keep upper` `Keep lower` `Keep both` (top of a conflicted file) | Settle the conflict at the cursor |
 | `Run` `Debug` `Tests` `Problems` `Terminal` (status bar) | Toggles that tool window. Hidden below 130 columns |
@@ -454,7 +470,7 @@ shortcut or a named action.
 | --- | --- |
 | See what I have changed | Ctrl+K, then click a file or press Enter on it |
 | Commit everything | Ctrl+K twice, type a message, Ctrl+S. With nothing staged, it offers to commit all of it |
-| Commit only some files | Press Space on each, or click `Stage/unstage`, then commit |
+| Commit only some files | Press Space on each, or click `Stage` (again to take it back out), then commit |
 | Commit only part of a file | In the file, **Git: Stage this change** (on a selection, just those lines) |
 | Fix the last commit | Click `Amend`, then `✓ Amend`. **Git: Undo last commit** takes it apart instead |
 | Undo a change I have not committed | Ctrl+Alt+Z on it, or `Discard` for the whole file, which asks first |
@@ -545,13 +561,13 @@ against a Hackatime backend.
 
 ## Startup
 
-Headless medians of 8 runs on one Linux container, before and after the IDE rewrite. Compare the
+Headless medians of 8 or 9 runs on one Linux container, before and after the IDE rewrite. Compare the
 columns, not the absolute numbers: a real terminal is slower.
 
 | | Before | After |
 | --- | --- | --- |
-| `nvim` | 24.9 ms | 26.8 ms |
-| `nvim file.py` | 111 ms | 118 ms |
+| `nvim` | 24.9 ms | 31.0 ms |
+| `nvim file.py` | 111 ms | 111 ms |
 
 The LSP chain — mason-lspconfig, blink.cmp — is deferred to `BufReadPre`, so
 opening the dashboard never pays for it. The debugger, test runner and task runner load on first use. Profile with `:Lazy profile` or
