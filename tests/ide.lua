@@ -83,6 +83,10 @@ local ok, err = xpcall(function()
   vim.cmd.edit(vim.fn.tempname() .. ".html")
   run.run()
   equal(opened, 1, "run a web page")
+  vim.cmd.new() -- from a blank split, the file beside it
+  run.run()
+  equal(opened, 2, "run from a blank split")
+  vim.cmd.close()
   vim.notify, preview.start = notify, start
 
   require("lazy").load({ plugins = { "mason-lspconfig.nvim", "nvim-dap" } })

@@ -46,13 +46,14 @@ local function is_editor(win)
 end
 
 --- An ordinary window with a file in it: the current one, else the last one used.
+---@param named? boolean skip windows whose file has no name yet
 ---@return integer|nil
-function M.editor_window()
+function M.editor_window(named)
   local wins = vim.api.nvim_tabpage_list_wins(0)
   table.insert(wins, 1, vim.t.last_editor or 0)
   table.insert(wins, 1, vim.api.nvim_get_current_win())
   for _, win in ipairs(wins) do
-    if is_editor(win) then
+    if is_editor(win) and not (named and vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win)) == "") then
       return win
     end
   end

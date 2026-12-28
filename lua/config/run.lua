@@ -59,11 +59,8 @@ local runners = {
 
 --- The window holding the file being worked on, even when a tool window has focus.
 local function editor_window()
-  local win = require("config.tabs").editor_window()
-  local buf = win and vim.api.nvim_win_get_buf(win)
-  if buf and vim.api.nvim_buf_get_name(buf) ~= "" then
-    return win, buf
-  end
+  local win = require("config.tabs").editor_window(true)
+  return win, win and vim.api.nvim_win_get_buf(win)
 end
 
 --- The command that runs `buf`, or nil for a language with no runner.

@@ -196,6 +196,7 @@ local WIDTH = 40
 ---@field explorer boolean the explorer was open, so it comes back afterwards
 ---@field changes config.git.Change[]
 ---@field rows table<integer, config.git.Change> by line
+---@field merging? boolean
 ---@type config.git.Panel|nil
 local panel
 
@@ -288,6 +289,12 @@ local function draw_list()
   if #lines == 0 then
     lines = { " No changes" }
   end
+  if panel.merging and vim.iter(panel.changes):any(function(change) return change.staged end) then
+    for _, line in ipairs({ "", " This finishes a merge. What it", " changed goes in even if unticked." }) do
+      lines[#lines + 1] = line
+      marks[#marks + 1] = { #lines - 1, 0, #line, "LookMuted" }
+    end
+  end
   vim.bo[panel.buf].modifiable = true
   vim.api.nvim_buf_set_lines(panel.buf, 0, -1, false, lines)
   vim.bo[panel.buf].modifiable = false
@@ -310,6 +317,7 @@ local function refresh(on_done)
     vim.schedule_wrap(function(out)
       if panel == mine and out.code == 0 then
         mine.changes = M.parse_status(out.stdout)
+        mine.merging = setmetatable({ dir = mine.dir }, Repo):operation() == "merge"
         draw_list()
         if on_done then
           on_done()
