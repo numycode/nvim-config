@@ -147,11 +147,11 @@ Run `:Lazy update` yourself when you actually want newer plugins, then restart N
 
 ```sh
 git clone https://github.com/numycode/nvim-config.git ~/.config/nvim
-cd ~/.config/nvim && npm install   # provides the tree-sitter CLI for parser builds
+cd ~/.config/nvim && npm ci   # provides the tree-sitter CLI for parser builds
 nvim                               # lazy.nvim bootstraps, Mason installs servers
 ```
 
-`npm install` is what supplies the `tree-sitter` CLI used to compile parsers.
+`npm ci` is what supplies the `tree-sitter` CLI used to compile parsers.
 `lua/plugins/treesitter.lua` prefers a system `tree-sitter` if one is on `$PATH` and falls
 back to the local `node_modules` copy. A system-wide install works equally well:
 

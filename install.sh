@@ -315,7 +315,7 @@ current_nvim_version() {
 
 github_latest_tag() {
   curl -fsSL "https://api.github.com/repos/$1/releases/latest" 2>/dev/null |
-    sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p' | head -1
+    sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p' | head -1 || true # callers report an empty tag
 }
 
 # ------------------------------------------------------- install: neovim ----
@@ -810,6 +810,22 @@ ensure_git_for_bootstrap() {
   have git || $DRY_RUN || die "Could not install git."
 }
 
+# Lazy and npm rewrite their lockfiles, which then block a pull that changes them.
+# Only those two are set aside; any other local change still stops the update.
+update_repo() {
+  local -a pull=(git -C "$CONFIG_DIR" pull --ff-only origin "$REPO_BRANCH")
+  local -a locks=(lazy-lock.json package-lock.json)
+  run "${pull[@]}" >/dev/null 2>&1 && return 0
+  git -C "$CONFIG_DIR" diff --quiet -- "${locks[@]}" && return 1
+  git -C "$CONFIG_DIR" stash push -q -m "install.sh: local lockfiles" -- "${locks[@]}" || return 1
+  if "${pull[@]}" >/dev/null 2>&1; then
+    warn "Your locally changed lockfiles were replaced; 'git stash list' in $CONFIG_DIR has them."
+    return 0
+  fi
+  git -C "$CONFIG_DIR" stash pop -q
+  return 1
+}
+
 # Put the configuration at CONFIG_DIR, cloning it when we were piped from curl.
 bootstrap_repo() {
   if is_config_repo "$CONFIG_DIR" && ! have git; then
@@ -826,8 +842,7 @@ bootstrap_repo() {
     ok "config already present at $CONFIG_DIR"
     if ! $CHECK_ONLY; then
       info "Updating to the latest $REPO_BRANCH"
-      run git -C "$CONFIG_DIR" pull --ff-only origin "$REPO_BRANCH" >/dev/null 2>&1 ||
-        warn "Could not fast-forward $CONFIG_DIR; leaving your local state alone."
+      update_repo || warn "Could not fast-forward $CONFIG_DIR; leaving your local state alone."
     fi
     return 0
   fi
@@ -903,7 +918,7 @@ ensure_treesitter_cli() {
 
   have npm || { warn "npm is unavailable; treesitter parsers cannot be compiled."; return 0; }
   info "Installing the tree-sitter CLI via npm"
-  run npm --prefix "$REPO_DIR" install --no-audit --no-fund
+  run npm --prefix "$REPO_DIR" ci --no-audit --no-fund # `install` would edit package-lock.json
   INSTALLED+=("tree-sitter CLI")
 }
 

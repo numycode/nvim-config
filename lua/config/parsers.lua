@@ -200,7 +200,7 @@ function M.ensure(opts)
   end
 
   if not ensure_cli() then
-    return report(("tree-sitter CLI not found; run `npm install` in %s"):format(vim.fn.stdpath("config")))
+    return report(("tree-sitter CLI not found; run `npm ci` in %s"):format(vim.fn.stdpath("config")))
   end
 
   local max_jobs = opts.max_jobs or default_max_jobs()

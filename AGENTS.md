@@ -654,7 +654,7 @@ because their output fits the pipe buffer, so nothing blocks and no SIGPIPE is r
   plugin step alone, upgrading a2fff2f to 9d89b6c: the old script stopped at "refusing to record
   plugin drift", the new one left the lockfile unchanged and all 46 plugins at their pins.
 - **`node_modules/` is gitignored.** It holds a platform-specific tree-sitter binary; it was
-  once committed (25MB, macOS-arm64) which broke portability. Fresh clones run `npm install`.
+  once committed (25MB, macOS-arm64) which broke portability. Fresh clones run `npm ci`.
 
 ## Verifying changes
 
@@ -1005,6 +1005,20 @@ in it, with `HACKATIME_API_KEY` also set in the environment, which is the case t
 if the leave-alone check were ever weakened. The installer never reads the key out of an existing
 file and does not need to: the key reaches Hackatime through vim-wakatime at runtime, not through
 `install.sh`. A fresh container has no such file, which is why full runs only ever show the skip.
+
+### Fresh installs and upgrades: measured 2026-12-28
+
+Debian 13 and Fedora 43 containers (x86_64, docker, Neovim 0.13.0), a normal user with `sudo`, the
+piped bootstrap path. Fresh installs and upgrades from `a2fff2f` all exited 0: 28/28 parsers, none
+outdated, 19/19 Mason packages, `tests/ide.lua`, `:` in a pty, and diagnostics from basedpyright and
+ts_ls. A curl shim supplied release tags and uv's GitHub installer, because the sandbox refused
+`api.github.com` and `releases.astral.sh`; the fresh runs resumed after stopping at uv.
+
+- **A rewritten lockfile blocked the upgrade**, which then carried on with the old config. Lazy
+  rewrites `lazy-lock.json`, and `npm install` writes the folder name into `package-lock.json`.
+  `update_repo()` stashes those two and pulls again; the installer uses `npm ci`, which never writes.
+- **A failed `github_latest_tag` exited silently**: `set -e` fired on the assignment, before the
+  caller's message. It now returns an empty tag, which every caller handles.
 
 ### Still unverified
 
