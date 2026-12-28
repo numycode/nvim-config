@@ -1,9 +1,9 @@
--- One git flow, JetBrains style: a Commit window, plus dialogs for push, pull,
--- branches, history and stashes, and a button bar on conflicted files. Every step
--- is an action (config/actions.lua) or a button that says what it does.
+-- One git flow, JetBrains style: a docked Commit window, one menu for the rest
+-- (click the branch), and a button bar on conflicted files. Every step is an action
+-- (config/actions.lua) or a button that says what it does.
 --
--- gitsigns.nvim draws the changed files and the side-by-side diff. Everything
--- here is plain `git`, so the terminal and other tools always agree with it.
+-- Everything here is plain `git`, so the terminal and other tools always agree with
+-- it. gitsigns.nvim draws the gutter and the changes of a whole commit.
 local M = {}
 
 local function notify(message, level) vim.notify(message, level or vim.log.levels.INFO, { title = "Git" }) end
@@ -13,8 +13,8 @@ local function fail(message) notify(message, vim.log.levels.ERROR) end
 --- The repository of the current file, else of the working directory.
 ---@return string|nil
 local function root()
-  if vim.t.git_root then
-    return vim.t.git_root -- the Commit window's own buffers are not files
+  if vim.b.git_root then
+    return vim.b.git_root -- the Commit window's own buffers are not files
   end
   local name = vim.api.nvim_buf_get_name(0)
   local here = vim.bo.buftype == "" and name ~= "" and vim.fs.root(name, ".git")
@@ -81,7 +81,24 @@ function Repo:run(args, on_done, opts)
   end)
 end
 
-function Repo:conflicts() return self:lines("diff", "--name-only", "--diff-filter=U") end
+--- NUL-separated, because git quotes names like `café.txt` in its line format.
+function Repo:conflicts()
+  local output = self:read("diff", "--name-only", "--diff-filter=U", "-z") or ""
+  return vim.split(output, "\0", { plain = true, trimempty = true })
+end
+
+--- What to do when a merge-like command stops: on conflicts, which is normal, or on an
+--- error. Bound to this repository, as the user may be in another one by then.
+---@return fun(output: string)
+function Repo:stopped()
+  return function(output)
+    if #self:conflicts() > 0 then
+      M.conflicts(self)
+    else
+      fail(output)
+    end
+  end
+end
 
 --- What git is in the middle of, if anything.
 ---@return "merge"|"rebase"|"cherry-pick"|"revert"|nil
@@ -143,33 +160,79 @@ local function bar(buttons)
 end
 
 -- The Commit window --------------------------------------------------------
+-- Docked on the left in the explorer's place: the changed files with a tick each, a
+-- message box, and Commit. There is no staging to learn; what is ticked is committed.
+
+local WIDTH = 40
+
+---@class config.git.Change
+---@field path string relative to the repository
+---@field from? string the old name of a renamed file
+---@field kind "M"|"A"|"D"|"R"|"?"|"U"
+
+---@class config.git.Panel
+---@field dir string repository
+---@field buf integer the list
+---@field win integer
+---@field message_win integer
+---@field explorer boolean the explorer was open, so it comes back afterwards
+---@field changes config.git.Change[]
+---@field rows table<integer, config.git.Change> by line
+---@type config.git.Panel|nil
+local panel
 
 -- One draft for the session, so closing the window never loses a message.
 local message_buf
 local amend = false
+-- Only the ticks the user changed, by full path. New files start unticked.
+local ticks = {}
 
-local function panel_window()
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if vim.w[win].git_commit_panel then
-      return win
+local list_ns = vim.api.nvim_create_namespace("commit_list")
+
+--- `git status --porcelain -z`, as a list.
+---@param output string
+---@return config.git.Change[]
+function M.parse_status(output)
+  local result = {}
+  local fields = vim.split(output, "\0", { plain = true })
+  local i = 1
+  while fields[i] and fields[i] ~= "" do
+    local x, y, path = fields[i]:match("^(.)(.) (.*)$")
+    local change = { path = path }
+    if x .. y == "??" then
+      change.kind = "?"
+    elseif x == "U" or y == "U" or x .. y == "AA" or x .. y == "DD" then
+      change.kind = "U"
+    elseif x == "R" or x == "C" then
+      change.kind = x == "R" and "R" or "A"
+      i = i + 1
+      change.from = x == "R" and fields[i] or nil
+    elseif x == "A" then
+      change.kind = "A"
+    else
+      change.kind = (x == "D" or y == "D") and "D" or "M"
     end
+    result[#result + 1] = change
+    i = i + 1
   end
+  return result
 end
 
-local function message_window()
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if vim.api.nvim_win_get_buf(win) == message_buf then
-      return win
-    end
+local function ticked(change)
+  local choice = ticks[vim.fs.joinpath(panel.dir, change.path)]
+  if choice == nil then
+    return change.kind ~= "?"
   end
+  return choice
 end
+
+local function get_message() return vim.trim(table.concat(vim.api.nvim_buf_get_lines(message_buf, 0, -1, false), "\n")) end
 
 local function draw_message_bar()
-  local win = message_window()
-  if win then
-    vim.wo[win][0].winbar = bar({
-      { "commit", amend and "✓ Amend" or "✓ Commit", "Green" },
-      { "commit_and_push", "✓ and push", "Green" },
+  if panel and vim.api.nvim_win_is_valid(panel.message_win) then
+    vim.wo[panel.message_win][0].winbar = bar({
+      { "commit", amend and "Amend" or "Commit", "Green" },
+      { "commit_and_push", "and push", "Green" },
       { "amend", amend and "☑ Amend" or "☐ Amend", "Soft" },
     })
   end
@@ -180,7 +243,136 @@ local function set_message(text)
   vim.bo[message_buf].modified = false
 end
 
-local function get_message() return vim.trim(table.concat(vim.api.nvim_buf_get_lines(message_buf, 0, -1, false), "\n")) end
+local COLOR = { M = "DiagnosticInfo", R = "DiagnosticInfo", A = "DiagnosticOk", ["?"] = "DiagnosticOk", U = "LookBad" }
+
+local function draw_list()
+  if not panel then
+    return
+  end
+  local lines, marks = {}, {}
+  panel.rows = {}
+  for _, group in ipairs({ { "Changes", false }, { "New files", true } }) do
+    local changes = vim.tbl_filter(function(change) return (change.kind == "?") == group[2] end, panel.changes)
+    if #changes > 0 then
+      lines[#lines + 1] = (" %s (%d)"):format(group[1], #changes)
+      marks[#marks + 1] = { #lines - 1, 0, #lines[#lines], "LookAccent" }
+      for _, change in ipairs(changes) do
+        local folder = vim.fs.dirname(change.path)
+        local name = " " .. (ticked(change) and "☑" or "☐") .. "  " .. vim.fs.basename(change.path)
+        lines[#lines + 1] = name .. (folder ~= "." and "  " .. folder or "")
+        panel.rows[#lines] = change
+        marks[#marks + 1] = { #lines - 1, 0, #name, COLOR[change.kind] or "LookMuted" }
+        marks[#marks + 1] = { #lines - 1, #name, #lines[#lines], "LookMuted" }
+      end
+    end
+  end
+  if #lines == 0 then
+    lines = { " No changes" }
+  end
+  vim.bo[panel.buf].modifiable = true
+  vim.api.nvim_buf_set_lines(panel.buf, 0, -1, false, lines)
+  vim.bo[panel.buf].modifiable = false
+  vim.api.nvim_buf_clear_namespace(panel.buf, list_ns, 0, -1)
+  for _, mark in ipairs(marks) do
+    vim.api.nvim_buf_set_extmark(panel.buf, list_ns, mark[1], mark[2], { end_col = mark[3], hl_group = mark[4] })
+  end
+end
+
+--- Read the changed files again.
+---@param on_done? fun()
+local function refresh(on_done)
+  local mine = panel
+  if not mine then
+    return
+  end
+  vim.system(
+    { "git", "status", "--porcelain", "-z", "--untracked-files=all" },
+    { cwd = mine.dir, text = true },
+    vim.schedule_wrap(function(out)
+      if panel == mine and out.code == 0 then
+        mine.changes = M.parse_status(out.stdout)
+        draw_list()
+        if on_done then
+          on_done()
+        end
+      end
+    end)
+  )
+end
+
+--- The changed file the list's cursor is on.
+local function selected() return panel and panel.rows[vim.api.nvim_win_get_cursor(panel.win)[1]] end
+
+local function toggle_tick()
+  local change = selected()
+  if panel and change then
+    ticks[vim.fs.joinpath(panel.dir, change.path)] = not ticked(change)
+    draw_list()
+  end
+end
+
+-- The file on the right, its last commit on the left.
+---@type { old: integer, new: integer, buf: integer }|nil windows
+local compared
+
+local function close_compared()
+  local was = compared
+  compared = nil
+  if was then
+    if vim.api.nvim_win_is_valid(was.new) then
+      vim.api.nvim_win_call(was.new, function() vim.cmd.diffoff() end)
+    end
+    if vim.api.nvim_win_is_valid(was.old) then
+      vim.api.nvim_win_close(was.old, true)
+    end
+  end
+end
+
+--- Where files are shown, made when there is no such window.
+local function editor_window()
+  return require("config.tabs").editor_window()
+    or vim.api.nvim_open_win(vim.api.nvim_create_buf(true, false), false, { split = "right", win = -1 })
+end
+
+--- Show what changed in the selected file.
+local function show()
+  local change = selected()
+  if not panel or not change then
+    return
+  end
+  local r = setmetatable({ dir = panel.dir }, Repo)
+  close_compared()
+  local win = editor_window()
+  local full = vim.fs.joinpath(r.dir, change.path)
+  if change.kind ~= "D" then
+    vim.api.nvim_win_call(win, function() vim.cmd.edit(vim.fn.fnameescape(full)) end)
+  end
+  if change.kind == "?" or change.kind == "A" or change.kind == "U" then
+    return
+  end
+
+  local out = vim.system({ "git", "show", "HEAD:" .. (change.from or change.path) }, { cwd = r.dir }):wait(5000)
+  if out.code ~= 0 or out.stdout:find("\0", 1, true) then
+    notify(out.code == 0 and "This is not a text file, so there is nothing to compare." or out.stderr)
+    return
+  end
+  local old = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(old, 0, -1, false, vim.split((out.stdout:gsub("\r?\n$", "")), "\r?\n"))
+  vim.bo[old].bufhidden = "wipe"
+  vim.bo[old].modifiable = false
+  vim.bo[old].filetype = vim.filetype.match({ filename = change.path }) or ""
+  local old_win = vim.api.nvim_open_win(old, false, { split = "left", win = win })
+  vim.wo[old_win][0].winbar = " %#LookMuted#"
+    .. (change.kind == "D" and "Deleted: " or "Last commit: ")
+    .. change.path:gsub("%%", "%%%%")
+  compared = { old = old_win, new = win, buf = vim.api.nvim_win_get_buf(win) }
+  if change.kind ~= "D" then
+    for _, side in ipairs({ old_win, win }) do
+      vim.api.nvim_win_call(side, function() vim.cmd.diffthis() end)
+    end
+    vim.api.nvim_win_call(win, function() vim.cmd("silent! normal! gg]c") end)
+  end
+end
 
 local function ensure_message_buffer()
   if message_buf and vim.api.nvim_buf_is_valid(message_buf) then
@@ -210,149 +402,221 @@ local function ensure_message_buffer()
   })
 end
 
---- Add the message box and buttons to gitsigns' panel of changed files.
-local function dress_panel(panel_buf)
-  local panel = vim.fn.bufwinid(panel_buf)
-  if panel == -1 then
+local function explorer() return Snacks.picker.get({ source = "explorer" })[1] end
+
+local function close_panel()
+  local was = panel
+  if not was then
     return
   end
-  vim.w[panel].git_commit_panel = true
-  vim.wo[panel][0].winbar = bar({
-    { "stage", "Stage", "Soft" },
-    { "stage_all", "Stage all", "Soft" },
-    { "discard", "Discard", "Red" },
-  })
-
-  -- Without nowait each tick would wait to see whether it is Space Space.
-  local space = vim.fn.maparg("<Space>", "n", false, true)
-  if space.callback and space.buffer == 1 then
-    vim.keymap.set("n", "<Space>", space.callback, { buffer = panel_buf, nowait = true, desc = "Stage or unstage" })
+  if amend then
+    M.toggle_amend() -- or the next commit would quietly rewrite the last one
   end
-
-  ensure_message_buffer()
-  local win = vim.api.nvim_open_win(message_buf, false, { win = panel, split = "below", height = 8 })
-  for option, value in pairs({ number = false, signcolumn = "no", wrap = true, spell = true, winfixheight = true }) do
-    vim.wo[win][0][option] = value
-  end
-  draw_message_bar()
-  vim.api.nvim_exec_autocmds("BufEnter", { buffer = message_buf })
-end
-
-local function close_window()
-  if panel_window() and #vim.api.nvim_list_tabpages() > 1 then
-    vim.cmd.tabclose()
-  end
-end
-
---- Open the Commit window, or go to it, or close it when already there.
-function M.window()
-  if panel_window() then
-    close_window()
-    return
-  end
-  for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
-    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-      if vim.w[win].git_commit_panel then
-        vim.api.nvim_set_current_tabpage(tab)
-        return
-      end
+  panel = nil
+  vim.cmd.stopinsert()
+  close_compared()
+  local editor = editor_window()
+  for _, win in ipairs({ was.message_win, was.win }) do
+    if vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_win_close(win, true)
     end
   end
+  if vim.api.nvim_win_is_valid(editor) then
+    vim.api.nvim_set_current_win(editor)
+  end
+  if was.explorer and not explorer() then
+    Snacks.explorer({ enter = false })
+  end
+end
 
-  local r = repo()
+local function open_panel(dir)
+  local tree = explorer()
+  if tree then
+    tree:close()
+  end
+  ensure_message_buffer()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].filetype = "commit-list"
+  local win = vim.api.nvim_open_win(buf, false, { split = "left", win = -1, width = WIDTH })
+  local message_win = vim.api.nvim_open_win(message_buf, false, { split = "below", win = win, height = 8 })
+  for _, each in ipairs({ win, message_win }) do
+    for option, value in pairs({
+      number = false,
+      relativenumber = false,
+      signcolumn = "no",
+      statuscolumn = "",
+      foldcolumn = "0",
+      list = false,
+      winfixwidth = true,
+    }) do
+      vim.wo[each][0][option] = value
+    end
+  end
+  vim.wo[win][0].cursorline = true
+  vim.wo[win][0].wrap = false
+  vim.wo[win][0].winbar = bar({
+    { "tick_all", "☑ All", "Soft" },
+    { "discard", "Discard", "Red" },
+    { "close", "Close", "Soft" },
+  })
+  vim.wo[message_win][0].wrap = true
+  vim.wo[message_win][0].spell = true
+  vim.wo[message_win][0].winfixheight = true
+  panel =
+    { dir = dir, buf = buf, win = win, message_win = message_win, explorer = tree ~= nil, changes = {}, rows = {} }
+
+  local function map(lhs, rhs, desc)
+    vim.keymap.set({ "n", "i" }, lhs, rhs, { buffer = buf, nowait = true, silent = true, desc = desc })
+  end
+  -- A click from the message box arrives still in insert mode.
+  vim.api.nvim_create_autocmd("BufEnter", { buffer = buf, command = "stopinsert" })
+  map("<Space>", toggle_tick, "Tick or untick")
+  map("<CR>", show, "Show what changed")
+  map("q", close_panel, "Close")
+  map("<LeftRelease>", function()
+    -- On the box: tick it. On the name: show the change.
+    if vim.fn.getmousepos().wincol <= 4 then
+      toggle_tick()
+    else
+      show()
+    end
+  end, "Tick or show")
+  vim.b[buf].git_root, vim.b[message_buf].git_root = dir, dir
+  draw_message_bar()
+end
+
+--- Go to the Commit window's message box, opening it if needed.
+---@param r? config.git.Repo the current one by default
+function M.window(r)
+  if panel and r and panel.dir ~= r.dir then
+    close_panel() -- it is showing another repository
+  end
+  if panel then
+    vim.api.nvim_set_current_win(panel.message_win)
+    -- Later, as the explorer this may have replaced stops insert mode when it closes.
+    vim.schedule(function()
+      if panel and vim.api.nvim_get_current_win() == panel.message_win then
+        vim.cmd.startinsert({ bang = true })
+      end
+    end)
+    return
+  end
+  r = r or repo()
   if not r then
     return
   end
   if #r:conflicts() > 0 then
-    M.conflicts()
+    M.conflicts(r)
     return
   end
-  if r:read("status", "--porcelain") == "" and r:operation() ~= "merge" then
-    notify("Nothing to commit. Every change is already committed.")
-    return
-  end
-
-  ensure_message_buffer()
+  vim.cmd("silent! wall") -- the list is of saved files
+  open_panel(r.dir)
   local prepared = r:operation() == "merge" and r:read("rev-parse", "--git-path", "MERGE_MSG")
   if prepared and get_message() == "" then
     local path = prepared:sub(1, 1) == "/" and prepared or vim.fs.joinpath(r.dir, prepared)
     local lines = vim.uv.fs_stat(path) and vim.fn.readfile(path) or {}
     set_message(table.concat(vim.tbl_filter(function(line) return line:sub(1, 1) ~= "#" end, lines), "\n"))
   end
-
-  -- The panel lists saved files.
-  vim.cmd("silent! wall")
-  require("gitsigns").diff(nil, nil, {}, function()
-    vim.schedule(function()
-      if vim.bo.filetype == "gitsigns-diff" then
-        vim.t.git_root = r.dir
-        dress_panel(vim.api.nvim_get_current_buf())
-      end
-    end)
-  end)
+  refresh(function() pcall(vim.api.nvim_win_set_cursor, panel.win, { 2, 0 }) end)
+  M.window()
 end
 
---- Commit what is staged. From anywhere else, open the Commit window first.
----@param on_done? fun()
+--- What the Commit shortcut and button do: open it, or close it when already in it.
+function M.toggle()
+  local win = vim.api.nvim_get_current_win()
+  if panel and (win == panel.win or win == panel.message_win) then
+    close_panel()
+  else
+    M.window()
+  end
+end
+
+--- Commit the ticked files.
+---@param on_done? fun(r: config.git.Repo)
 function M.commit(on_done)
-  if not panel_window() then
+  if not panel then
     M.window()
     return
   end
-  local r = repo()
-  if not r then
-    return
-  end
-
+  local r = setmetatable({ dir = panel.dir }, Repo)
   local text = get_message()
   if text == "" then
-    if vim.api.nvim_get_current_buf() == message_buf then
-      notify("Type a commit message first.", vim.log.levels.WARN)
-    end
-    vim.api.nvim_set_current_win(message_window() or 0)
-    vim.cmd.startinsert()
+    notify("Type a commit message first.", vim.log.levels.WARN)
+    M.window()
     return
   end
 
   vim.cmd("silent! wall")
-  if not amend and r:read("diff", "--cached", "--quiet") and r:operation() ~= "merge" then
-    local files = r:lines("status", "--porcelain", "--untracked-files=all")
-    if #files == 0 then
-      notify("Nothing to commit.")
+  -- Saving may have changed the list, so read it again before trusting the ticks.
+  refresh(function()
+    if #r:conflicts() > 0 then
+      M.conflicts(r)
       return
     end
-    local question = ("Nothing is staged yet.\nCommit all %d changed files?"):format(#files)
-    if vim.fn.confirm(question, "Commit &all\n&Cancel", 1) ~= 1 then
+    local merging = r:operation() == "merge"
+    local paths, new, left = {}, {}, 0
+    for _, change in ipairs(panel.changes) do
+      if ticked(change) then
+        vim.list_extend(paths, { change.path, change.from })
+        if change.kind == "?" then
+          new[#new + 1] = change.path
+        end
+      elseif change.kind == "?" then
+        left = left + 1
+      end
+    end
+    if #paths == 0 and not amend and not merging then
+      local empty = #panel.changes == 0
+      notify(empty and "Nothing to commit." or "Tick the files to commit first: click the box beside a name.")
       return
     end
-    local _, err = r:read("add", "--all")
-    if err:match("^fatal") or err:match("^error") then
-      fail(err)
-      return
-    end
-  end
 
-  local args = { "commit", "--file=-" }
-  if amend then
-    args[#args + 1] = "--amend"
-  end
-  r:run(args, function()
-    amend = false
-    set_message("")
-    draw_message_bar()
-    vim.cmd.stopinsert()
-    notify("Committed " .. (r:read("log", "-1", "--format=%h %s") or ""))
-    if r:read("status", "--porcelain") == "" then
-      close_window()
+    -- Paths go in on stdin, literally: `app/[id].tsx` is a name here, not a pattern.
+    local function with_paths(args, list, callback)
+      if #list > 0 then
+        vim.list_extend(args, { "--pathspec-from-file=-", "--pathspec-file-nul" })
+      end
+      r:run(vim.list_extend({ "--literal-pathspecs" }, args), callback, { stdin = table.concat(list, "\0") })
     end
-    if on_done then
-      on_done()
+
+    local function commit()
+      local args = { "commit", "--message=" .. text }
+      if amend then
+        args[#args + 1] = "--amend"
+      end
+      -- Git only accepts a merge whole. Otherwise --only leaves out anything
+      -- staged from the terminal that is not ticked.
+      args[#args + 1] = merging and "--all" or "--only"
+      with_paths(args, merging and {} or paths, function()
+        amend = false
+        ticks = {}
+        if get_message() == text then
+          set_message("")
+        end
+        draw_message_bar()
+        vim.cmd.stopinsert()
+        local note = left > 0 and ("\n%d new file%s left out."):format(left, left == 1 and " was" or "s were") or ""
+        notify("Committed " .. (r:read("log", "-1", "--format=%h %s") or "") .. note)
+        if panel and panel.dir == r.dir and r:read("status", "--porcelain") == "" then
+          close_panel()
+        end
+        if on_done then
+          on_done(r)
+        end
+      end)
     end
-  end, { stdin = text .. "\n" })
+
+    if #new > 0 then
+      with_paths({ "add" }, new, commit)
+    else
+      commit()
+    end
+  end)
 end
 
 function M.toggle_amend()
-  local r = repo()
+  local r = panel and setmetatable({ dir = panel.dir }, Repo) or repo()
   if not r then
     return
   end
@@ -370,30 +634,18 @@ function M.toggle_amend()
   draw_message_bar()
 end
 
---- The file shown in the current window, or beside the Commit window's list.
----@return string|nil path relative to the repository
-local function current_path(r)
-  local wins = panel_window() and vim.api.nvim_tabpage_list_wins(0) or { 0 }
-  for _, win in ipairs(wins) do
-    local buf = vim.api.nvim_win_get_buf(win)
-    local name = vim.api.nvim_buf_get_name(buf)
-    if vim.bo[buf].buftype == "" and name ~= "" then
-      return vim.fs.relpath(r.dir, name)
-    end
-    -- A deleted file is only shown as git's copy of it.
-    local deleted = name:match("^gitsigns%-%a+://.*%.git/[^:]*:(.+)$")
-    if deleted then
-      return deleted
-    end
-  end
-end
-
 function M.discard_file()
   vim.cmd("silent! wall")
   local r = repo()
-  local path = r and current_path(r)
+  local win = vim.api.nvim_get_current_win()
+  local path
+  if panel and (win == panel.win or win == panel.message_win) then
+    path = (selected() or {}).path
+  elseif r and vim.bo.buftype == "" and vim.api.nvim_buf_get_name(0) ~= "" then
+    path = vim.fs.relpath(r.dir, vim.api.nvim_buf_get_name(0))
+  end
   if not r or not path then
-    notify("Open the file to discard first.", vim.log.levels.WARN)
+    notify("Choose the file to discard first.", vim.log.levels.WARN)
     return
   end
   local tracked = r:read("cat-file", "-e", "HEAD:" .. path) ~= nil
@@ -401,11 +653,12 @@ function M.discard_file()
   if not sure(question .. "\nThis cannot be undone.", tracked and "Discard" or "Delete") then
     return
   end
+  close_compared()
   if tracked then
-    r:run({ "restore", "--source=HEAD", "--staged", "--worktree", "--", path })
+    r:run({ "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", path })
     return
   end
-  r:run({ "rm", "--cached", "--quiet", "--ignore-unmatch", "--", path }, function()
+  r:run({ "--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--", path }, function()
     local full = vim.fs.joinpath(r.dir, path)
     local buf = vim.fn.bufnr(full)
     vim.fn.delete(full)
@@ -420,20 +673,50 @@ end
 function NvimGit.commit() M.commit() end
 function NvimGit.commit_and_push() M.commit(M.push) end
 function NvimGit.amend() M.toggle_amend() end
-function NvimGit.discard() M.discard_file() end
-function NvimGit.stage()
-  local panel = panel_window()
+function NvimGit.close() close_panel() end
+function NvimGit.discard()
   if panel then
-    vim.api.nvim_set_current_win(panel)
-    vim.api.nvim_feedkeys(" ", "m", false)
+    vim.api.nvim_set_current_win(panel.win)
+    vim.cmd.stopinsert()
+    M.discard_file()
   end
 end
-function NvimGit.stage_all()
-  local r = repo()
-  if r then
-    vim.cmd("silent! wall")
-    r:run({ "add", "--all" })
+--- Tick everything, or untick everything when it already is.
+function NvimGit.tick_all()
+  if panel then
+    local all = vim.iter(panel.changes):all(ticked)
+    for _, change in ipairs(panel.changes) do
+      ticks[vim.fs.joinpath(panel.dir, change.path)] = not all
+    end
+    draw_list()
   end
+end
+
+local function setup_panel(group)
+  vim.api.nvim_create_autocmd({ "BufWritePost", "FocusGained", "TermLeave" }, {
+    group = group,
+    callback = function() refresh() end,
+  })
+  vim.api.nvim_create_autocmd("User", { group = group, pattern = "GitChanged", callback = function() refresh() end })
+  vim.api.nvim_create_autocmd({ "WinClosed", "BufWinEnter" }, {
+    group = group,
+    desc = "Close what is left when one half of a pair is closed or shows another file",
+    callback = vim.schedule_wrap(function()
+      if panel and not (vim.api.nvim_win_is_valid(panel.win) and vim.api.nvim_win_is_valid(panel.message_win)) then
+        close_panel()
+      end
+      if
+        compared
+        and not (
+          vim.api.nvim_win_is_valid(compared.old)
+          and vim.api.nvim_win_is_valid(compared.new)
+          and vim.api.nvim_win_get_buf(compared.new) == compared.buf
+        )
+      then
+        close_compared()
+      end
+    end),
+  })
 end
 
 -- Push and pull ------------------------------------------------------------
@@ -441,8 +724,9 @@ end
 --- `refs/remotes/...` of the current branch, or nil when never pushed.
 function Repo:upstream() return self:read("rev-parse", "--abbrev-ref", "@{upstream}") end
 
-function M.push()
-  local r = repo()
+---@param r? config.git.Repo the current one by default
+function M.push(r)
+  r = r or repo()
   if not r then
     return
   end
@@ -487,7 +771,7 @@ function M.push()
         if
           vim.fn.confirm("The remote has commits you do not have yet.\nPull them first?", "Pu&ll\n&Cancel", 1) == 1
         then
-          M.pull(M.push)
+          M.pull(r, function() M.push(r) end)
         end
       else
         fail(output)
@@ -496,9 +780,10 @@ function M.push()
   })
 end
 
+---@param r? config.git.Repo the current one by default
 ---@param on_done? fun()
-function M.pull(on_done)
-  local r = repo()
+function M.pull(r, on_done)
+  r = r or repo()
   if not r then
     return
   end
@@ -533,25 +818,15 @@ function M.pull(on_done)
     -- autostash: uncommitted work is set aside and put back.
     r:run({ "pull", "--autostash", "--no-edit", how }, function()
       if #r:conflicts() > 0 then
-        M.conflicts() -- the pull worked, putting uncommitted work back did not
+        M.conflicts(r) -- the pull worked, putting uncommitted work back did not
         return
       end
       notify(("Pulled %s new commit%s."):format(behind, behind == "1" and "" or "s"))
       if on_done then
         on_done()
       end
-    end, { on_fail = M.after_failure })
+    end, { on_fail = r:stopped() })
   end)
-end
-
---- A merge-like command stopped: on conflicts, which is normal, or on an error.
-function M.after_failure(output)
-  local r = repo()
-  if r and #r:conflicts() > 0 then
-    M.conflicts()
-  else
-    fail(output)
-  end
 end
 
 -- Branches -----------------------------------------------------------------
@@ -573,7 +848,7 @@ function Repo:switch(args)
       self:run({ "stash", "push", "--include-untracked", "--message", "Before switching branches" }, function()
         self:run(vim.list_extend({ "switch" }, args), function()
           self:run({ "stash", "pop" }, function() notify("On branch " .. args[#args] .. ".") end, {
-            on_fail = M.after_failure,
+            on_fail = self:stopped(),
           })
         end, {
           on_fail = function(err)
@@ -601,15 +876,11 @@ local function branch_menu(r, branch)
   if not current then
     add("Switch to it", function() r:switch(branch.remote and { "--track", name } or { name }) end)
     add("Merge it into the current branch", function()
-      r:run(
-        { "merge", "--no-edit", name },
-        function() notify("Merged " .. name .. ".") end,
-        { on_fail = M.after_failure }
-      )
+      r:run({ "merge", "--no-edit", name }, function() notify("Merged " .. name .. ".") end, { on_fail = r:stopped() })
     end)
     add("Rebase the current branch onto it", function()
       r:run({ "rebase", "--autostash", name }, function() notify("Rebased onto " .. name .. ".") end, {
-        on_fail = M.after_failure,
+        on_fail = r:stopped(),
       })
     end)
     add("Compare with my files", function() require("gitsigns").diff(name) end)
@@ -638,12 +909,22 @@ local function branch_menu(r, branch)
   menu(name, rows)
 end
 
+--- The branch button: what JetBrains' branch popup has, the everyday steps and then
+--- every branch.
 function M.branches()
   local r = repo()
   if not r then
     return
   end
-  local rows = { { "+ New branch", function() M.new_branch() end } }
+  local rows = {
+    { "Commit", function() M.window(r) end },
+    { "Pull", function() M.pull(r) end },
+    { "Push", function() M.push(r) end },
+    { "New branch", function() M.new_branch() end },
+    { "History", function() M.history() end },
+    { "More", function() require("config.actions").palette("Git") end },
+  }
+  local remote = {}
   local format = "%(HEAD)\t%(refname)\t%(refname:short)\t%(symref)\t%(committerdate:relative)"
   for _, line in
     ipairs(r:lines("for-each-ref", "--sort=-committerdate", "--format=" .. format, "refs/heads", "refs/remotes"))
@@ -651,13 +932,13 @@ function M.branches()
     local head, ref, name, symref, age = unpack(vim.split(line, "\t"))
     if symref == "" then
       local branch = { name = name, current = head == "*", remote = vim.startswith(ref, "refs/remotes/") }
-      rows[#rows + 1] = {
-        ("%s %s   %s"):format(branch.current and "●" or " ", name, age),
+      table.insert(branch.remote and remote or rows, {
+        ("  %s %s   %s"):format(branch.current and "●" or "○", name, age),
         function() branch_menu(r, branch) end,
-      }
+      })
     end
   end
-  menu("Branches", rows)
+  menu("Git", vim.list_extend(rows, remote))
 end
 
 -- History and stashes ------------------------------------------------------
@@ -693,13 +974,13 @@ function M.history(opts)
         {
           "Undo it with a new commit (revert)",
           function()
-            r:run({ "revert", "--no-edit", commit }, function() notify("Reverted.") end, { on_fail = M.after_failure })
+            r:run({ "revert", "--no-edit", commit }, function() notify("Reverted.") end, { on_fail = r:stopped() })
           end,
         },
         {
           "Copy it onto the current branch (cherry-pick)",
           function()
-            r:run({ "cherry-pick", commit }, function() notify("Copied.") end, { on_fail = M.after_failure })
+            r:run({ "cherry-pick", commit }, function() notify("Copied.") end, { on_fail = r:stopped() })
           end,
         },
       })
@@ -759,11 +1040,11 @@ function M.stashes()
         menu(title, {
           {
             "Bring the changes back",
-            function() r:run({ "stash", "pop", ref }, nil, { on_fail = M.after_failure }) end,
+            function() r:run({ "stash", "pop", ref }, nil, { on_fail = r:stopped() }) end,
           },
           {
             "Bring them back and keep a copy",
-            function() r:run({ "stash", "apply", ref }, nil, { on_fail = M.after_failure }) end,
+            function() r:run({ "stash", "apply", ref }, nil, { on_fail = r:stopped() }) end,
           },
           { "Show the changes", function() require("gitsigns").diff(ref .. "^1.." .. ref) end },
           {
@@ -915,26 +1196,28 @@ function NvimGit.compare() require("gitsigns").diffthis() end
 function NvimGit.save() vim.cmd("write") end
 
 --- Everything resolved: finish what the conflict interrupted.
-function M.continue()
-  local r = repo()
+---@param r? config.git.Repo the current one by default
+function M.continue(r)
+  r = r or repo()
   local operation = r and r:operation()
   if not r or not operation then
     notify("No merge or rebase is in progress.")
     return
   end
   if #r:conflicts() > 0 then
-    M.conflicts()
+    M.conflicts(r)
   elseif operation == "merge" then
-    M.window()
+    M.window(r)
   else
     r:run({ operation, "--continue" }, function() notify("Finished the " .. operation .. ".") end, {
-      on_fail = M.after_failure,
+      on_fail = r:stopped(),
     })
   end
 end
 
-function M.abort()
-  local r = repo()
+---@param r? config.git.Repo the current one by default
+function M.abort(r)
+  r = r or repo()
   local operation = r and r:operation()
   if not r or not operation then
     notify("No merge or rebase is in progress.")
@@ -944,15 +1227,16 @@ function M.abort()
 end
 
 --- List the conflicted files. This is where every interrupted merge lands.
-function M.conflicts()
-  local r = repo()
+---@param r? config.git.Repo the current one by default
+function M.conflicts(r)
+  r = r or repo()
   if not r then
     return
   end
   local files = r:conflicts()
   if #files == 0 then
     if r:operation() then
-      M.continue()
+      M.continue(r)
     else
       notify("There are no conflicts.")
     end
@@ -975,13 +1259,14 @@ function M.conflicts()
         local choice =
           vim.fn.confirm(path .. "\nOne side deleted or replaced this file.", "&Keep it\n&Delete it\n&Later", 3)
         if choice < 3 and choice > 0 then
-          r:run(choice == 1 and { "add", "--", path } or { "rm", "--quiet", "--", path }, function() M.conflicts() end)
+          local args = choice == 1 and { "add", "--", path } or { "rm", "--quiet", "--", path }
+          r:run(vim.list_extend({ "--literal-pathspecs" }, args), function() M.conflicts(r) end)
         end
       end,
     }
   end
   if r:operation() then
-    rows[#rows + 1] = { "Give up on this " .. r:operation(), M.abort }
+    rows[#rows + 1] = { "Give up on this " .. r:operation(), function() M.abort(r) end }
   end
   menu(#files == 1 and "1 file has conflicts" or (#files .. " files have conflicts"), rows)
 end
@@ -997,22 +1282,23 @@ local function after_save(buf)
   if not path or not vim.list_contains(r:conflicts(), path) then
     return
   end
-  r:run({ "add", "--", path }, function()
+  r:run({ "--literal-pathspecs", "add", "--", path }, function()
     for _, win in ipairs(vim.fn.win_findbuf(buf)) do
       vim.wo[win][0].winbar = ""
     end
     local left = #r:conflicts()
     notify(left == 0 and "All conflicts are resolved." or ("%s is resolved. %d left."):format(path, left))
     if left > 0 then
-      M.conflicts()
+      M.conflicts(r)
     elseif r:operation() then
-      M.continue()
+      M.continue(r)
     end
   end)
 end
 
 function M.setup()
   local group = vim.api.nvim_create_augroup("git_conflicts", { clear = true })
+  setup_panel(group)
   vim.api.nvim_create_autocmd({ "BufReadPost", "BufWinEnter", "FileChangedShellPost" }, {
     group = group,
     callback = function(event) scan(event.buf) end,

@@ -113,14 +113,47 @@ return {
           -- instead of opening as a floating picker.
           explorer = {
             layout = { preset = "sidebar", preview = false },
+            on_show = function(picker) require("config.files").add_bar(picker) end,
             auto_close = false,
             jump = { close = false },
+            actions = {
+              -- The same steps as the buttons, which refuse to overwrite a file.
+              file_new = function() require("config.files").new_file() end,
+              file_rename = function() require("config.files").rename() end,
+              file_copy = function() require("config.files").duplicate() end,
+              file_delete = function() require("config.files").delete() end,
+              file_menu = function(picker) require("config.files").right_click(picker) end,
+            },
+            win = {
+              list = {
+                keys = {
+                  a = "file_new",
+                  r = "file_rename",
+                  ["<F18>"] = "file_rename", -- Shift+F6
+                  c = "file_copy",
+                  d = "file_delete",
+                  ["<Del>"] = "file_delete",
+                  ["<RightMouse>"] = "file_menu",
+                  ["<C-c>"] = "explorer_yank", -- was: change the working folder
+                  -- Ours, not the picker's: help, Commit and Pull.
+                  ["?"] = false,
+                  ["<C-k>"] = false,
+                  ["<C-t>"] = false,
+                },
+              },
+              input = {
+                keys = { ["?"] = false, ["<C-k>"] = false, ["<C-t>"] = false },
+              },
+            },
           },
         },
       },
       styles = {
         notification = {
           wo = { wrap = true },
+        },
+        terminal = {
+          wo = { winbar = " %#LookAccent#Terminal%*  %#LookMuted#Ctrl+` hides it, exit ends it" },
         },
       },
     },

@@ -1,29 +1,10 @@
--- Backs the statusline's live-preview button. Kept in its own module because the
--- preview actions drive the same toggle. Required in
+-- Backs the statusline's live-preview button. Required in
 -- lualine's `config` rather than here, for the reason gitbar_watch() is: this file
 -- is read during startup, and a bare `nvim` should pay for neither.
 local icons = require("config.icons")
 local actions = require("config.actions")
 local look = require("config.look")
 local preview
-
-local function filetype_label()
-  local filetype = vim.bo.filetype
-
-  if vim.bo.buftype ~= "" then
-    return "" -- a tool window, whose filetype is a plugin's private name
-  end
-  if filetype == "" or not icons.enabled() then
-    return filetype
-  end
-
-  local name = vim.api.nvim_buf_get_name(0)
-  local icon = require("nvim-web-devicons").get_icon(vim.fs.basename(name), vim.fn.fnamemodify(name, ":e"), {
-    default = true,
-  })
-
-  return icon and (icon .. " " .. filetype) or filetype
-end
 
 local function which_key_label(key)
   if icons.enabled() then
@@ -174,20 +155,9 @@ local function gitbar_watch()
   gitbar_refresh(true)
 end
 
--- The tool window bar, JetBrains style: names along the bottom, click to toggle.
--- All of them share one pill.
-local tool_windows = { "Run", "Debug", "Tests", "Problems", "Terminal" }
-local function tool_window_button(name)
-  local side = name == tool_windows[1] and "left" or name == tool_windows[#tool_windows] and "right" or "middle"
-  return {
-    function()
-      local before, after = side == "left" and "" or " ", side == "right" and "" or " "
-      return look.pill(before .. name .. after, "Soft", side)
-    end,
-    on_click = function() actions.run("Window: " .. name) end,
-    -- A narrow terminal needs the room for the file name.
-    cond = function() return vim.o.columns >= 130 end,
-  }
+-- A pill along the bottom that runs an action.
+local function button(label, name)
+  return { function() return look.pill(label, "Soft") end, on_click = function() actions.run(name) end }
 end
 
 local mode_pills = {
@@ -201,7 +171,14 @@ local mode_pills = {
   t = "Terminal",
 }
 
-local function mode_pill(text) return look.pill(text, mode_pills[vim.fn.mode()] or "Normal") end
+-- The one thing about Vim that trips up a newcomer, said where they look.
+local function mode_pill(text)
+  local mode = vim.fn.mode()
+  if vim.bo.buftype == "" then
+    text = ({ n = "i to type", i = "Esc to stop typing" })[mode] or text
+  end
+  return look.pill(text, mode_pills[mode] or "Normal")
+end
 
 return {
   {
@@ -234,11 +211,12 @@ return {
           {
             function() return look.pill(icons.get("󰊢 ", "") .. "Commit", "Soft") end,
             cond = function() return gitbar.in_repo end,
-            on_click = function() require("config.git").commit() end,
+            on_click = function() require("config.git").toggle() end,
           },
           {
             "branch",
-            icon = "\u{e0a0}",
+            icon = "",
+            fmt = function(name) return name ~= "" and icons.get("\u{e0a0} ", "") .. name or "" end,
             -- Clickable, like the branch widget in the JetBrains status bar.
             -- lualine wraps the component in a `%<n>@...@` click label, which
             -- only resolves because `mouse = "a"` is set in options.lua.
@@ -262,10 +240,6 @@ return {
               end
             end,
           },
-          {
-            "diff",
-            symbols = { added = "+", modified = "~", removed = "-" },
-          },
         },
         lualine_c = {
           {
@@ -277,60 +251,21 @@ return {
           {
             "diagnostics",
             symbols = { error = "● ", warn = "▲ ", info = "■ ", hint = "◆ " },
+            on_click = function() actions.run("Window: Problems") end,
           },
         },
         lualine_x = {
-          -- Run-in-browser button, on the buffers the preview server can serve.
-          -- 󰖟 starts it, 󰓛 stops it; both glyphs come from the same U+F0000
-          -- material-design block as the 󰊢 and 󰉋 buttons. The port is shown while
-          -- it is up so the URL is guessable without opening the browser again.
-          --
+          -- Only while the preview server runs, to show where it is and to stop it.
           -- `cond` and the body are cheap reads -- see the comments in
           -- config.preview on why neither may require("livepreview") itself.
           {
-            function()
-              local label = preview.running() and ("Live :" .. preview.port) or "Live"
-
-              return icons.get(preview.running() and "󰓛 " or "󰖟 ", "") .. label
-            end,
-            cond = function() return preview.previewable() end,
-            color = function() return preview.running() and "DiagnosticOk" or nil end,
+            function() return icons.get("󰓛 ", "") .. "Live :" .. preview.port end,
+            cond = function() return preview.running() end,
+            color = "DiagnosticOk",
             on_click = function() preview.toggle() end,
           },
-          -- Today's Hackatime total, refreshed from wakatime-cli at most once a
-          -- minute. The __wakatime_statusline tag is what the plugin looks for
-          -- before injecting its own copy of this component -- finding ours, it
-          -- leaves the section alone instead of calling lualine.setup() again at
-          -- runtime. `cond` reads package.loaded rather than requiring the module,
-          -- so the statusline never drags it in ahead of VeryLazy. A failed refresh
-          -- writes only to stderr, so the component simply empties.
-          {
-            function()
-              local status = require("wakatime").statusline()
-
-              return status ~= "" and (icons.get("󱑆 ", "") .. status) or ""
-            end,
-            cond = function() return package.loaded.wakatime ~= nil end,
-            __wakatime_statusline = true,
-          },
-          -- Active LSP clients for the current buffer.
-          {
-            function()
-              local clients = vim.lsp.get_clients({ bufnr = 0 })
-              if #clients == 0 then
-                return ""
-              end
-
-              local names = vim.tbl_map(function(client) return client.name end, clients)
-
-              table.sort(names)
-              return " " .. table.concat(names, ", ")
-            end,
-            cond = function() return vim.bo.buftype == "" end,
-          },
-          filetype_label,
         },
-        lualine_y = vim.tbl_map(tool_window_button, tool_windows),
+        lualine_y = { button("Terminal", "Window: Terminal"), button("? Help", "Help: Shortcuts") },
         lualine_z = { { "location", fmt = function(text) return look.pill(vim.trim(text), "Active") end } },
       },
       extensions = { "lazy", "man", "quickfix" },

@@ -37,7 +37,7 @@ what it sets up, and what to install by hand on an unsupported platform.
 | `python3` | basedpyright, ruff, debugpy | preinstalled | `apt install python3` |
 | `uv` | `:UvSync`, venv detection | `brew install uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
 | `gh` | the **GitHub:** actions (pull requests and issues) — run `gh auth login` after | `brew install gh` | installed from the upstream release by `install.sh` |
-| `wakatime-cli` | time tracking, statusline total | installed by `install.sh` to `~/.local/bin` | same |
+| `wakatime-cli` | time tracking | installed by `install.sh` to `~/.local/bin` | same |
 
 ### Optional
 
@@ -180,6 +180,8 @@ lua/config/
   options.lua             vim.opt, folding, diagnostics presentation
   actions.lua             every IDE command and its shortcut, in one table
   git.lua                 the git flow: commit, push, pull, branches, conflicts
+  files.lua               the file buttons and right-click menu, and the terminal
+  help.lua                the box of shortcuts behind `?`
   languages.lua           every other language, installed on demand
   run.lua                 run configurations: what Run, Debug and Stop do
   look.lua                transparency, pill shapes and colors, animations
@@ -215,6 +217,19 @@ tests/
 `nvim` opens the folder you are in: its files on the left, an empty editor beside them. `nvim some/folder`
 opens that one. Arrow keys and Enter open a file; `/` filters the list.
 
+Above the files are `New`, `Rename`, `Delete` and `More`. Right-clicking a file has the same, with
+Copy and **Open terminal here**. To move a file, change the folder part of its name in `Rename`.
+Nothing here overwrites a file that already exists, and Delete asks first. It moves files to the
+trash when the system has a command for that, and says so when it does not.
+
+## New to Vim?
+
+Press `i` to start typing and Escape to stop; the first button in the status bar says which applies.
+**Press `?` when not typing** (or click `? Help`) for one box with the few keys worth knowing. The mouse works everywhere.
+
+**Ctrl+`** opens the terminal at the bottom, from anywhere, and hides it again. Whatever was running
+in it keeps running. Alt+F12 (Option+F12) does the same.
+
 To continue where you left off, run **File: Restore session**. To switch folders, **File: Open folder**
 or **File: Recent projects**.
 
@@ -231,7 +246,8 @@ Alt/Option also work while typing.
 Nothing depends on a shortcut. Every command is also in **Search Everywhere** (press Space twice,
 in place of double Shift, which a terminal cannot send) and in `:Action`, as in
 `:Action Git: Push` with Tab completion. Right-click opens a context menu. Commands with no
-shortcut, such as **Git: Branches** or **Test: Run all**, are only there.
+shortcut, such as **Test: Run all**, are only there. **Find action** starts with the ten most common
+commands and searches all of them once you type.
 
 ### Search
 
@@ -273,7 +289,7 @@ shortcut, such as **Git: Branches** or **Test: Run all**, are only there.
 
 | Action | Linux | Mac |
 | --- | --- | --- |
-| New | Alt+Insert | — |
+| New file | Alt+Insert | — |
 | Save | Ctrl+S | Option+S |
 | Close tab | Ctrl+F4 | Option+W |
 | Next tab | Alt+Right | Option+} |
@@ -354,7 +370,7 @@ shortcut, such as **Git: Branches** or **Test: Run all**, are only there.
 | Commit | Ctrl+K | Option+K |
 | Push | Ctrl+Shift+K | Option+Shift+K |
 | Pull | Ctrl+T | Option+T |
-| Menu | `` Alt+` `` | `` Option+` `` |
+| Branches, pull, push | `` Alt+` `` | `` Option+` `` |
 | Next change | Ctrl+Alt+Shift+Down | Ctrl+Option+Shift+Down |
 | Previous change | Ctrl+Alt+Shift+Up | Ctrl+Option+Shift+Up |
 | Discard this change | Ctrl+Alt+Z | Ctrl+Option+Z |
@@ -370,7 +386,7 @@ shortcut, such as **Git: Branches** or **Test: Run all**, are only there.
 | Structure | Alt+7 | Option+7 |
 | Tests | Alt+8 | Option+8 |
 | Git | Alt+9 | Option+9 |
-| Terminal | Alt+F12 | Option+F12 |
+| Terminal | `` Ctrl+` `` or Alt+F12 | `` Ctrl+` `` or Option+F12 |
 | Hide tool windows | Ctrl+Shift+F12 | Option+Shift+F12 |
 
 ### Where it differs from JetBrains
@@ -383,6 +399,9 @@ shortcut, such as **Git: Branches** or **Test: Run all**, are only there.
 - **`U`** also redoes, since many terminals send Ctrl+Shift+Z as plain Ctrl+Z.
 
 ### What your terminal can send
+
+- **Ctrl+`** arrives as Ctrl+Space in terminals without the keyboard protocol below, so Ctrl+Space
+  opens the terminal too, except while typing, where it is completion. Use Alt+F12 there.
 
 - **Ctrl+Shift+letter** and **Ctrl+/**-style chords need a terminal with the kitty keyboard
   protocol or an equivalent, such as kitty, Ghostty, WezTerm or foot. In iTerm2 and other
@@ -423,12 +442,15 @@ With several cursors active, Left and Right cycle between them and Escape clears
 | `▶` `Debug` `■` (tab bar, right) | Run, debug, stop |
 | Line gutter | Toggles a breakpoint, or a fold on the fold marker |
 | Breadcrumbs | The symbol menu at that level |
-| `Commit`, branch name (status bar) | The Commit window, the branch list. Hidden outside a git repo |
+| `Commit`, branch name (status bar) | The Commit window, the Git menu. Hidden outside a git repo |
 | `↑`/`↓` (status bar) | `↑` pushes, `↓` pulls; with both, it pulls first |
-| `Stage` `Stage all` `Discard` (Commit window, top) | Do that to the selected file, or to all. `Stage` again unstages |
-| `✓ Commit` `✓ and push` `Amend` (Commit window, above the message) | Commit; with Amend ticked, change the last commit |
+| `☑` beside a file (Commit window) | Puts the file in the next commit, or leaves it out |
+| A file name (Commit window) | Shows it side by side with its last commit |
+| `All` `Discard` `Close` (Commit window, top) | Tick all or none, throw away the selected file's changes, close |
+| `Commit` `and push` `Amend` (Commit window, above the message) | Commit; with Amend ticked, change the last commit |
+| `New` `Rename` `Delete` `More` (above the files) | Do that to the selected file. Right-click a file for the same |
 | `Keep upper` `Keep lower` `Keep both` (top of a conflicted file) | Settle the conflict at the cursor |
-| `Run` `Debug` `Tests` `Problems` `Terminal` (status bar) | Toggles that tool window. Hidden below 130 columns |
+| `Terminal` `? Help` (status bar) | Opens or hides the terminal; shows the shortcuts |
 
 ### Completion
 
@@ -467,9 +489,10 @@ is no obvious choice of language server, it asks.
 
 ## Git, by task
 
-Everything happens in one place, the **Commit window**: changed files on the left, the message box
-below them, and the selected file side by side with its last commit. Open it with Ctrl+K or by
-clicking `Commit` in the status bar.
+It works like the JetBrains **Commit window**, which takes the place of the files on the left: tick
+the files, type a message under them, click `Commit`. There is no staging. Changed files start
+ticked and new files do not. Open it with Ctrl+K or by clicking `Commit` in the status bar; the same
+again closes it. For everything else, click the branch name.
 
 Names in bold are actions: press Space twice and type them. Shortcuts here are the Linux ones; the
 Mac ones are in the tables above. There are no letters to memorize: every step is a button, a
@@ -478,10 +501,10 @@ shortcut or a named action.
 | I want to… | Do this |
 | --- | --- |
 | See what I have changed | Ctrl+K, then click a file or press Enter on it |
-| Commit everything | Ctrl+K twice, type a message, Ctrl+S. With nothing staged, it offers to commit all of it |
-| Commit only some files | Press Space on each, or click `Stage` (again to take it back out), then commit |
-| Commit only part of a file | In the file, **Git: Stage this change** (on a selection, just those lines) |
-| Fix the last commit | Click `Amend`, then `✓ Amend`. **Git: Undo last commit** takes it apart instead |
+| Commit everything | Ctrl+K, type a message, click `Commit` or press Ctrl+S. Tick any new files first |
+| Commit only some files | Click the box beside each, or press Space on it, then commit |
+| Commit only part of a file | In the terminal: `git add -p`, then `git commit` |
+| Fix the last commit | Click `☐ Amend`, change the message or tick files, then click `Amend`. **Git: Undo last commit** takes it apart instead |
 | Undo a change I have not committed | Ctrl+Alt+Z on it, or `Discard` for the whole file, which asks first |
 | Send my commits | Ctrl+Shift+K, which lists them and asks. If the remote is ahead, it offers to pull first |
 | Get everyone else's commits | Ctrl+T. If both sides have new commits, it asks whether to merge or rebase |
@@ -518,15 +541,7 @@ Opening the Commit window, committing, pulling and switching branches save your 
 ## Time tracking
 
 Heartbeats go to a self-hosted [Hackatime](https://hackatime.hackclub.com) instance via
-`vim-wakatime`. Today's total sits in the statusline, left of the LSP client list:
-
-```
- NORMAL   main  init.lua        󱑆 2h 54m   basedpyright, ruff   python   33%   20:1
-```
-
-It refreshes from `wakatime-cli --today` at most once a minute, and renders nothing at all
-until the first result arrives — or if the call fails, since the CLI writes errors only to
-stderr.
+`vim-wakatime`. `:WakaTimeToday` shows today's total.
 
 Configuration lives in `~/.wakatime.cfg`, which is **hand-maintained — the installer never
 reads, merges or overwrites an existing one.** On a machine that has no such file yet:

@@ -186,13 +186,22 @@ function M.ensure(opts)
     return vim.tbl_filter(function(name) return not installed[name] end, M.parsers)
   end
 
-  local function report(err)
-    local missing = missing_parsers()
-    return #M.parsers - #missing, #M.parsers, err, missing
-  end
-
   -- Includes languages installed on demand, which are not in M.parsers.
   local pending = M.remove_outdated()
+
+  -- `missing` also names on-demand parsers that were not rebuilt; the counts leave them out.
+  local function report(err)
+    local missing = missing_parsers()
+    local count = #M.parsers - #missing
+    local installed = nts.get_installed("parsers")
+    for _, name in ipairs(pending) do
+      if not vim.list_contains(installed, name) and not vim.list_contains(missing, name) then
+        missing[#missing + 1] = name
+      end
+    end
+    return count, #M.parsers, err, missing
+  end
+
   vim.list_extend(pending, missing_parsers())
   pending = vim.list.unique(pending)
   if #pending == 0 then

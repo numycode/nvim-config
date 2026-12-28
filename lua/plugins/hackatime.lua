@@ -18,9 +18,9 @@ return {
     init = function() vim.g.loaded_wakatime = 1 end,
     config = function()
       require("wakatime").setup({
-        -- Feeds require("wakatime").statusline(), which lualine renders. Set here
-        -- rather than with :WakaTimeStatusBarEnable, which would edit the cfg.
-        status_bar_enabled = true,
+        -- Keeps the plugin from adding itself to the status bar, which holds only
+        -- the essentials. :WakaTimeToday shows the total.
+        status_bar_enabled = false,
       })
     end,
   },

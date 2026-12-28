@@ -39,11 +39,34 @@ function M.list()
   return vim.list_extend(first, vim.tbl_filter(function(buf) return not pinned[buf] end, kept))
 end
 
+--- An ordinary window with a file in it, the current one if it is.
+---@return integer|nil
+function M.editor_window()
+  local wins = vim.api.nvim_tabpage_list_wins(0)
+  table.insert(wins, 1, vim.api.nvim_get_current_win())
+  for _, win in ipairs(wins) do
+    local plain = vim.api.nvim_win_get_config(win).relative == ""
+    if plain and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == "" then
+      return win
+    end
+  end
+end
+
+--- Show a file where files go, also from a tool window.
+function M.open(buf)
+  local win = M.editor_window()
+  if win then
+    vim.api.nvim_set_current_win(win)
+  end
+  vim.api.nvim_set_current_buf(buf)
+end
+
 function M.cycle(step)
   local list = M.list()
-  local at = vim.fn.index(list, vim.api.nvim_get_current_buf())
+  local here = vim.api.nvim_get_current_buf()
+  local at = vim.fn.index(list, is_file(here) and here or current) -- from a tool window, the file beside it
   if #list > 0 then
-    vim.api.nvim_set_current_buf(list[at == -1 and 1 or (at + step) % #list + 1])
+    M.open(list[at == -1 and 1 or (at + step) % #list + 1])
   end
 end
 
@@ -79,11 +102,12 @@ local function width(text) return vim.api.nvim_eval_statusline(text, { use_tabli
 
 local function escape(text) return (text:gsub("%%", "%%%%")) end
 
--- Width of the explorer sidebar, or nil when it is closed.
+-- Width of what is docked on the left, the explorer or the Commit window, or nil.
 local function sidebar_width()
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local filetype = vim.bo[vim.api.nvim_win_get_buf(win)].filetype
     if
-      vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "snacks_layout_box"
+      (filetype == "snacks_layout_box" or filetype == "commit-list")
       and vim.api.nvim_win_get_config(win).relative == ""
       and vim.api.nvim_win_get_position(win)[2] == 0
     then
@@ -170,16 +194,7 @@ _G.NvimTabs = {
       Snacks.bufdelete(buf)
       return
     end
-    -- From a tool window, open the file where files go.
-    if vim.bo.buftype ~= "" then
-      for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-        if is_file(vim.api.nvim_win_get_buf(win)) then
-          vim.api.nvim_set_current_win(win)
-          break
-        end
-      end
-    end
-    vim.api.nvim_set_current_buf(buf)
+    M.open(buf)
   end,
 }
 

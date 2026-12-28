@@ -88,6 +88,8 @@ lua/config/
   keymaps.lua           Vim-style motions and small fixes only
   autocmds.lua          yank highlight, cursor restore, LspAttach, mkdir-on-write
   git.lua               the whole git flow: Commit window, push, pull, branches, conflicts
+  files.lua             new/rename/copy/delete, explorer buttons and menu, the terminal
+  help.lua              the `?` box of shortcuts
   lsp.lua               capabilities() + on_attach() (buffer-local LSP keymaps)
   servers.lua           LSP servers + settings          <- also read by install.sh
   parsers.lua           treesitter parsers + ensure()   <- also read by install.sh
@@ -128,7 +130,8 @@ of clash.
 
 **A snacks picker query of the form `word:` is a field search.** Opening the action palette with
 the query `Git: ` filtered on a field called Git and matched everything. `actions.palette(category)`
-filters the items instead.
+filters the items instead. It is a live picker, so that it can show only `actions.common` until
+something is typed.
 
 **refactoring.nvim needs `lewis6991/async.nvim`, which it does not declare**, and its old
 `.refactor()` entry point is gone at the pinned commit. Without the dependency every refactoring
@@ -252,16 +255,26 @@ rejected: with ui2 it draws two command lines, and that issue was closed as not 
 probe must send its key from a timer started before the call. Neovim's own questions (`:q` with
 unsaved changes) do not go through it.
 
-**Git goes through `config/git.lua` and nothing else.** gitsigns draws the gutter, the list of
-changed files and the side-by-side diff; every operation is a plain `git` command run by
+**The interface is kept small on purpose**, for people new to Vim.
+A new command goes in the action table, not on the status bar, in `actions.common` or in `help.lua`.
+
+**snacks' `minimal` style blanks the `winbar` a layout asks for**, and picker keys hide ours. So
+`files.add_bar()` sets the explorer's buttons once it is shown, and `snacks.lua` turns off the
+explorer's own Ctrl-K, Ctrl-T and `?`. Upstream's explorer rename also overwrites an existing
+file without asking, hence `files.lua`.
+
+**Git goes through `config/git.lua` and nothing else.** gitsigns draws the gutter; the Commit window
+and its side-by-side diff are ours, and commit exactly the ticked files with `git commit --only`,
+leaving the index alone (a merge is committed whole, as git requires). Anything that runs after a git
+command keeps the `Repo` it started with, since the user may have changed folders meanwhile. Read
+file names with `-z`, as git quotes `café.txt` otherwise, and pass them after `--literal-pathspecs`,
+as `[id].tsx` is a pattern otherwise. Every operation is a plain `git` command run by
 `Repo:run`, which fires `User GitChanged` afterwards for the status bar. Neogit, lazygit, Diffview,
 git-conflict and Octo were removed on purpose: they overlapped, and each had its own single-letter
 keys. Do not add another git UI; add a row to a menu. Anything that can lose work asks first, with
 Cancel as the default.
 
-**gitsigns unloads the buffers its panel opened, and errors on one that is already unloaded.** Hence
-`wipe = true` when "Discard" deletes a new file. It also errors when a file's folder disappears just
-after the file is opened, so `conflicts()` looks for markers on disk before opening anything.
+**gitsigns errors when a file's folder disappears just after the file is opened**, so `conflicts()` looks for markers on disk before opening anything.
 
 **Do not trim the start of git's output.** `for-each-ref` with `%(HEAD)` and `status --porcelain` both
 begin lines with a blank column. `vim.trim` ate it and the newest branch vanished from the list.
@@ -280,7 +293,7 @@ Prove the render path by shadowing `vim.system`, rendering 1000 times and assert
 counter is still `0` — not by eyeballing latency. And A/B any component you add: bare-nvim
 render timings here range over 5-10µs run to run, so a single pair of numbers a few µs apart
 proves nothing. Measure with a file open only if you compare against a file-open baseline —
-the wakatime, LSP and devicons components dominate that number (~130µs) and will swamp yours.
+the diagnostics and devicons components dominate that number (~130µs) and will swamp yours.
 
 For scale, the Live button costs, against a stashed baseline: **0 spawns** over 1000 renders;
 ~135µs → ~145µs per render on a buffer where it is *shown*, and nothing resolvable on one where
@@ -573,11 +586,8 @@ early-returns on `state.initialized` after merging only what can still be applie
 init-time options (`cli_path`, `debug`) look accepted and do nothing. `hackatime.lua` claims
 `vim.g.loaded_wakatime` in `init` so that file finishes immediately and our call is the only one.
 
-**vim-wakatime injects its own lualine component at runtime.** `maybe_attach_lualine_status_bar`
-calls `lualine.get_config()`, inserts at `lualine_x[1]` and re-runs `lualine.setup()`. It skips
-all of that when a component already carries `__wakatime_statusline = true` — which is why
-`ui.lua` declares one. Verified: the tag survives `get_config()`, and the total renders once.
-Two of them means the tag was dropped, so check the rendered bar, not the config.
+**vim-wakatime injects its own lualine component at runtime** unless `status_bar_enabled = false` is
+passed to `setup()`, as `hackatime.lua` does. The total is in `:WakaTimeToday`.
 
 **`wakatime-cli` on `PATH` disables the plugin's autoupdate.** `setup_cli` tries `cli_path` →
 `PATH` → `~/.wakatime/wakatime-cli` → Homebrew → self-download, and anything but the last turns
@@ -1398,6 +1408,18 @@ On 0.12.4 and 0.13.0 unless noted, from pty runs and screenshots drawn by xterm.
 | Schemes | catppuccin, gruvbox-material, tokyonight and jetbrains-dark, one after the other (0.12.4) |
 | Animations | off with `SSH_CONNECTION` set, on again with the action (0.12.4) |
 | Startup | headless medians of 9: 31.0 ms bare, 111 ms with a Python file |
+
+### The simpler interface, measured 2026-12-28
+
+On 0.12.4 and 0.13.0 in scratch repositories, with emulated keys and clicks. This replaces the
+staging, Stage all and status bar tool buttons in the tables above.
+
+| Claim | How it was established |
+| --- | --- |
+| Commit window | ticked files only, new, renamed, deleted and `[id]` names, amend, amend in a clean repository, push, discard, a merge; Amend is off again after closing |
+| Terminal | Ctrl+` and Ctrl+Space open and hide it from a file, while typing (Ctrl+` only) and from the explorer |
+| Files | new in a new folder, rename, copy, delete (no trash command here, so deleted for good), refusal to overwrite, button and right click |
+| Find action | ten commands before typing, all of them after |
 
 ### Still unverified
 

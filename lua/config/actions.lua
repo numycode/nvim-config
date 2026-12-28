@@ -196,11 +196,15 @@ M.list = {
   { "Go to: Marks", pick("marks") },
   { "Go to: TODOs", cmd("Trouble todo toggle") },
 
-  { "File: New", cmd("enew"), linux = "<M-Insert>" },
+  { "File: New file", call("config.files", "new_file"), linux = "<M-Insert>" },
+  { "File: New folder", call("config.files", "new_folder") },
   { "File: Open folder", call("config.folder", "open") },
   { "File: Recent projects", pick("projects") },
   { "File: Save", cmd("write"), linux = "<C-s>", mac = "<M-s>", mode = { "n", "x", "i" } },
-  { "File: Rename file", function() Snacks.rename.rename_file() end },
+  { "File: Rename or move", call("config.files", "rename") },
+  { "File: Copy to", call("config.files", "duplicate") },
+  { "File: Delete", call("config.files", "delete") },
+  { "File: Copy path", call("config.files", "copy_path") },
   { "File: Close tab", function() Snacks.bufdelete() end, linux = "<C-F4>", mac = "<M-w>" },
   { "File: Close other tabs", function() Snacks.bufdelete.other() end },
   { "File: Pin tab", call("config.tabs", "pin") },
@@ -334,11 +338,10 @@ M.list = {
   { "Test: Stop", call("neotest", "run.stop") },
   { "Test: Show output", function() require("neotest").output.open({ enter = true }) end },
 
-  { "Git: Commit", function() git("commit") end, linux = { "<C-k>", "<M-0>" }, mac = { "<M-k>", "<M-0>" } },
+  { "Git: Commit", function() git("toggle") end, linux = { "<C-k>", "<M-0>" }, mac = { "<M-k>", "<M-0>" } },
   { "Git: Push", function() git("push") end, linux = "<C-S-k>", mac = "<M-K>" },
   { "Git: Pull", function() git("pull") end, linux = "<C-t>", mac = "<M-t>" },
-  { "Git: Menu", function() M.palette("Git") end, keys = "<M-`>" },
-  { "Git: Branches", function() git("branches") end },
+  { "Git: Branches", function() git("branches") end, keys = "<M-`>" },
   { "Git: New branch", function() git("new_branch") end },
   { "Git: History", function() git("history") end },
   { "Git: History of this file", function() git("history", { file = true }) end },
@@ -348,8 +351,7 @@ M.list = {
   { "Git: Next change", keys("]h"), keys = "<C-M-S-Down>", mode = "n" },
   { "Git: Previous change", keys("[h"), keys = "<C-M-S-Up>", mode = "n" },
   { "Git: Preview this change", call("gitsigns", "preview_hunk_inline") },
-  { "Git: Stage this change", function() M.hunk("stage_hunk") end },
-  { "Git: Discard this change", function() M.hunk("reset_hunk") end, keys = "<C-M-z>" },
+  { "Git: Discard this change", function() M.discard_change() end, keys = "<C-M-z>" },
   { "Git: Discard all changes to this file", function() git("discard_file") end },
   { "Git: Compare this file with the last commit", call("gitsigns", "diffthis", "HEAD") },
   { "Git: Who changed this line", function() require("gitsigns").blame_line({ full = true }) end },
@@ -376,7 +378,10 @@ M.list = {
   { "Window: Structure", cmd("AerialToggle!"), keys = "<M-7>", mode = everywhere },
   { "Window: Tests", call("neotest", "summary.toggle"), keys = "<M-8>", mode = everywhere },
   { "Window: Git", function() git("history") end, keys = "<M-9>", mode = everywhere },
-  { "Window: Terminal", function() Snacks.terminal.toggle() end, keys = "<M-F12>", mode = everywhere },
+  -- Without the kitty keyboard protocol Ctrl+` arrives as Ctrl+Space. Not while
+  -- typing, where that opens completion.
+  { "Window: Terminal", call("config.files", "terminal"), keys = { "<C-`>", "<M-F12>" }, mode = everywhere },
+  { "Window: Terminal in this folder", call("config.files", "terminal_here") },
   { "Window: Hide tool windows", hide_tool_windows, linux = "<C-S-F12>", mac = "<M-S-F12>", mode = everywhere },
   { "Window: Notifications", function() Snacks.notifier.show_history() end },
   { "Window: Quickfix list", cmd("Trouble qflist toggle") },
@@ -404,6 +409,21 @@ M.list = {
   },
   { "Preview: Toggle live preview", call("config.preview", "toggle") },
   { "Preview: Pick a file", cmd("LivePreview pick") },
+  { "Help: Shortcuts", call("config.help", "open"), keys = "?", mode = "n" },
+}
+
+-- What the command list shows before anything is typed. The rest is a search away.
+M.common = {
+  "Window: Terminal",
+  "Go to: File",
+  "Search: Find in files",
+  "File: New file",
+  "Run: Run",
+  "Git: Commit",
+  "Git: Pull",
+  "Git: Push",
+  "Git: Branches",
+  "Help: Shortcuts",
 }
 
 local index = {}
@@ -414,10 +434,9 @@ end
 --- Grow or shrink the visual selection by one syntax node (Neovim's `an` / `in`).
 function M.select(grow) feed(grow and "an" or "in") end
 
---- Stage or discard the change under the cursor, or just the selected lines.
-function M.hunk(name)
-  local range = is_visual(mode()) and { vim.fn.line("."), vim.fn.line("v") } or nil
-  require("gitsigns")[name](range)
+--- Undo the change under the cursor, or just the selected lines.
+function M.discard_change()
+  require("gitsigns").reset_hunk(is_visual(mode()) and { vim.fn.line("."), vim.fn.line("v") } or nil)
 end
 
 --- The action's shortcuts on this system.
@@ -490,61 +509,44 @@ _G.NvimIde = {
   click = function(i) M.list[i][2]() end,
 }
 
---- What someone is most likely after right now, for the top of the palette.
----@return string[]
-local function suggested()
-  local names = { "Search: Everywhere", "Go to: File", "Search: Find in files" }
-  if vim.bo.buftype == "" and vim.api.nvim_buf_get_name(0) ~= "" then
-    table.insert(names, 1, "Run: Run")
-    if #vim.diagnostic.get(0) > 0 then
-      table.insert(names, 1, "Code: Show actions")
-    end
-    if vim.b.gitsigns_status and vim.b.gitsigns_status ~= "" then
-      table.insert(names, 1, "Git: Commit")
-    end
-  else
-    table.insert(names, "Go to: Recent files")
-  end
-  return names
-end
-
 ---@param category? string only this category
 ---@param mixed? boolean the rows are sorted in with other results, so each names its category
 local function source(category, mixed)
   local visual = is_visual(mode())
-  local items = {}
-  local group
-  local function add(action, heading)
-    items[#items + 1] = {
-      -- A suggestion is a repeat of a row further down, so typing hides it:
-      -- its text matches nothing.
-      text = heading and "" or action[1],
-      name = action[1],
-      heading = heading or action[1]:match("^(.-): "),
-      first = (heading or action[1]:match("^(.-): ")) ~= group,
-      shortcut = M.shortcut(action[1]),
-      preview = { text = action[1] .. "\n" .. M.shortcut(action[1]), ft = "text", loc = false },
-    }
-    group = items[#items].heading
-  end
-  if category == nil and not mixed then
-    for _, name in ipairs(suggested()) do
-      add(M.list[index[name]], "Suggested")
-    end
-  end
+  local everything, common = {}, {}
   for _, action in ipairs(M.list) do
     if vim.startswith(action[1], category or "") then
-      add(action)
+      local shortcut = M.shortcut(action[1])
+      everything[#everything + 1] = {
+        text = action[1],
+        name = action[1],
+        shortcut = shortcut,
+        preview = { text = action[1] .. "\n" .. shortcut, ft = "text", loc = false },
+      }
+      if vim.list_contains(M.common, action[1]) then
+        common[vim.fn.index(M.common, action[1]) + 1] = everything[#everything]
+      end
     end
   end
   return {
-    finder = function() return items end,
-    format = function(item, picker)
-      local typed = mixed or picker.input.filter.pattern ~= ""
-      local heading = (typed or item.first) and item.heading or ""
+    finder = function(_, ctx)
+      if mixed then
+        return everything
+      end
+      local typed = vim.trim(ctx.filter.search)
+      if typed == "" then
+        return category and everything or common
+      end
+      local names = vim.fn.matchfuzzy(vim.tbl_map(function(item) return item.name end, everything), typed)
+      return vim.tbl_map(function(name)
+        return vim.iter(everything):find(function(item) return item.name == name end)
+      end, names)
+    end,
+    format = function(item)
+      local heading, name = item.name:match("^(.-): (.*)$")
       return {
-        { ("%-11s"):format(heading), typed and "LookMuted" or "LookAccent" },
-        { item.heading == "Suggested" and item.name or (item.name:gsub("^.-: ", "")) },
+        { ("%-11s"):format(heading), "LookMuted" },
+        { name },
         {
           col = 0,
           virt_text = { { item.shortcut .. " ", "LookMuted" } },
@@ -572,7 +574,8 @@ end
 ---@param category? string
 function M.palette(category)
   local opts = source(category)
-  opts.title = "Find action"
+  opts.live = true -- asks the finder again on every key, so it can start short
+  opts.title = category or "Find action (type to search all of them)"
   opts.layout = { preset = "select" }
   Snacks.picker.pick(opts)
 end
@@ -592,17 +595,21 @@ function M.search_everywhere()
   })
 end
 
+--- The modes `lhs` runs the action in. Plain Ctrl+letter keeps its editing meaning while
+--- inserting; that is where Ctrl+W, Ctrl+R and the completion menu's keys live.
+---@return string|string[]
+function M.modes(action, lhs) return action.mode or (lhs:match("^<C%-%l>$") and { "n", "x" }) or { "n", "x", "i" } end
+
 function M.setup()
   for _, action in ipairs(M.list) do
     for _, lhs in ipairs(M.keys(action)) do
-      -- Plain Ctrl+letter keeps its editing meaning while inserting; that is
-      -- where Ctrl+W, Ctrl+R and the completion menu's keys live.
-      local modes = action.mode or (lhs:match("^<C%-%l>$") and { "n", "x" }) or { "n", "x", "i" }
       for _, key in ipairs({ lhs, M.terminal_key(lhs) }) do
-        vim.keymap.set(modes, key, action[2], { silent = true, desc = action[1] })
+        vim.keymap.set(M.modes(action, lhs), key, action[2], { silent = true, desc = action[1] })
       end
     end
   end
+
+  vim.keymap.set({ "n", "x", "t" }, "<C-Space>", "<Cmd>Action Window: Terminal<CR>", { desc = "Window: Terminal" })
 
   vim.api.nvim_create_user_command("Action", function(args)
     if args.args == "" then

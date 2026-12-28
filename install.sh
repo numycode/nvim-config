@@ -816,13 +816,13 @@ update_repo() {
   local -a pull=(git -C "$CONFIG_DIR" pull --ff-only origin "$REPO_BRANCH")
   local -a locks=(lazy-lock.json package-lock.json)
   run "${pull[@]}" >/dev/null 2>&1 && return 0
-  git -C "$CONFIG_DIR" diff --quiet -- "${locks[@]}" && return 1
+  git -C "$CONFIG_DIR" diff --quiet HEAD -- "${locks[@]}" && return 1 # staged or not
   git -C "$CONFIG_DIR" stash push -q -m "install.sh: local lockfiles" -- "${locks[@]}" || return 1
   if "${pull[@]}" >/dev/null 2>&1; then
     warn "Your locally changed lockfiles were replaced; 'git stash list' in $CONFIG_DIR has them."
     return 0
   fi
-  git -C "$CONFIG_DIR" stash pop -q
+  git -C "$CONFIG_DIR" stash pop -q --index
   return 1
 }
 

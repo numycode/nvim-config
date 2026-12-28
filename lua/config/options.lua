@@ -39,6 +39,7 @@ opt.pumheight = 10
 opt.smoothscroll = true
 opt.splitkeep = "screen"
 opt.winborder = "rounded"
+opt.pumborder = "rounded"
 opt.sessionoptions = {
   "buffers",
   "curdir",

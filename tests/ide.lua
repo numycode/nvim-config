@@ -22,7 +22,8 @@ local function check_shortcuts(mac)
     for _, lhs in ipairs(actions.keys(action)) do
       for _, key in ipairs({ lhs, actions.terminal_key(lhs) }) do
         local code = vim.keycode(key)
-        for _, mode in ipairs(type(action.mode) == "table" and action.mode or { action.mode or "n" }) do
+        local modes = actions.modes(action, lhs)
+        for _, mode in ipairs(type(modes) == "table" and modes or { modes }) do
           local id = mode .. code
           assert(not taken[id], ("%s is on both %q and %q"):format(key, name, taken[id] or ""))
           taken[id] = name
@@ -114,14 +115,43 @@ local ok, err = xpcall(function()
   local rows = {}
   vim.ui.select = function(items) rows = items end
   git.branches()
-  equal(#rows, 3, "new branch, aaa and main")
-  assert(rows[2][1]:find("aaa", 1, true), "the first branch is listed")
+  equal(#rows, 8, "six steps, aaa and main")
+  assert(rows[7][1]:find("aaa", 1, true), "the first branch is listed")
+
+  equal(git.parse_status(" M a b.txt\0R  new\0old\0?? app/[id].tsx\0UU both\0 D gone\0A  added\0"), {
+    { path = "a b.txt", kind = "M" },
+    { path = "new", from = "old", kind = "R" },
+    { path = "app/[id].tsx", kind = "?" },
+    { path = "both", kind = "U" },
+    { path = "gone", kind = "D" },
+    { path = "added", kind = "A" },
+  }, "changed files")
+  equal(git.parse_status(""), {}, "no changed files")
+
+  -- Every name the short command list and the help box mention is a real action.
+  for _, name in ipairs(actions.common) do
+    actions.shortcut(name)
+  end
+  assert(#require("config.help").rows() > 10, "help rows")
   -- The tab bar: what fits around the current tab.
   local function fit(...) return { require("config.tabs").fit(...) } end
   equal(fit({ 10, 10, 10 }, 2, 30), { 1, 3 }, "all tabs fit")
   equal(fit({ 10, 10, 10, 10 }, 4, 25), { 3, 4 }, "tabs beside the last one")
   equal(fit({ 50 }, 1, 20), { 1, 1 }, "the current tab always shows")
   equal(fit({}, 1, 20), { 1, 1 }, "no tabs")
+  -- A conflict in a file whose name git would quote.
+  vim.fn.writefile({ "one" }, dir .. "/café.txt")
+  sh("add", "--all")
+  sh("commit", "--quiet", "--message=a")
+  sh("branch", "other")
+  vim.fn.writefile({ "two" }, dir .. "/café.txt")
+  sh("commit", "--quiet", "--all", "--message=b")
+  sh("switch", "--quiet", "other")
+  vim.fn.writefile({ "three" }, dir .. "/café.txt")
+  sh("commit", "--quiet", "--all", "--message=c")
+  pcall(sh, "merge", "main") -- stops on the conflict
+  git.conflicts()
+  equal(rows[1][1], "café.txt", "conflicted file")
   vim.cmd("silent! %bwipeout!")
   assert(not require("config.tabs").render():find("Untitled"), "no tab for the blank window")
 
@@ -150,6 +180,8 @@ local ok, err = xpcall(function()
   local outdated = parsers.remove_outdated()
   table.sort(outdated)
   equal(outdated, { "css", "go" }, "outdated parsers")
+  local missing = select(4, parsers.ensure({ max_jobs = 0 })) -- refused, so nothing is built
+  assert(vim.list_contains(missing, "go"), "an on-demand parser that was not rebuilt is reported")
   equal(vim.fn.filereadable(site .. "/parser/go.so"), 0, "outdated parser removed")
   equal(vim.fn.isdirectory(site .. "/queries/go"), 0, "its queries removed")
   equal(vim.uv.fs_lstat(site .. "/queries/css"), nil, "its queries link removed")
