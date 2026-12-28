@@ -20,8 +20,7 @@ return {
       -- the current entry point.
       require("livepreview.config").set({
         port = require("config.preview").port,
-        -- "default" means vim.ui.open, i.e. whatever the OS opens an http:// URL
-        -- with. Anything else is a shell command the plugin appends the URL to,
+        -- "default" means vim.ui.open, which config/browser.lua wraps. Anything else is a shell command the plugin appends the URL to,
         -- which would need a per-OS branch to stay portable.
         browser = "default",
         -- Webroot is the cwd rather than the file's own directory, so `../` and

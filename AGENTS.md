@@ -91,6 +91,7 @@ lua/config/
   files.lua             new/rename/copy/delete, explorer buttons and menu, the terminal
   help.lua              the `?` box of shortcuts
   pointer.lua           the shape of the mouse pointer, sent as OSC 22
+  browser.lua           wraps vim.ui.open: iTerm2's built-in browser or the default one
   lsp.lua               capabilities() + on_attach() (buffer-local LSP keymaps)
   servers.lua           LSP servers + settings          <- also read by install.sh
   parsers.lua           treesitter parsers + ensure()   <- also read by install.sh

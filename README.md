@@ -183,6 +183,7 @@ lua/config/
   files.lua               the file buttons and right-click menu, and the terminal
   help.lua                the box of shortcuts behind `?`
   pointer.lua             the shape of the mouse pointer
+  browser.lua             iTerm2's browser or the default one
   languages.lua           every other language, installed on demand
   run.lua                 run configurations: what Run, Debug and Stop do
   look.lua                transparency, pill shapes and colors, animations
@@ -457,6 +458,13 @@ Terminal and tmux are untested.
 | `New` `Rename` `Delete` `More` (above the files) | Do that to the selected file. Right-click a file for the same |
 | `Keep upper` `Keep lower` `Keep both` (top of a conflicted file) | Settle the conflict at the cursor |
 | `Terminal` `? Help` (status bar) | Opens or hides the terminal; shows the shortcuts |
+
+### Web pages
+
+In iTerm2 on a Mac, opening a page (the live preview, a link with `gx`, a GitHub page) asks whether
+to use iTerm2's built-in browser or your default one; Enter repeats the last choice. The built-in one
+needs iTerm2 3.7 and its browser plugin, which iTerm2 offers to install. In Ghostty and every other
+terminal, pages open in the default browser.
 
 ### Completion
 
