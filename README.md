@@ -457,6 +457,7 @@ Terminal and tmux are untested.
 | `Commit` `and push` `Amend` (Commit window, above the message) | Commit; with Amend ticked, change the last commit |
 | `New` `Rename` `Delete` `More` (above the files) | Do that to the selected file. Right-click a file for the same |
 | `Keep upper` `Keep lower` `Keep both` (top of a conflicted file) | Settle the conflict at the cursor |
+| `Live` (status bar) | Opens a web page, Markdown or SVG in the browser and reloads it as you save; click again to stop |
 | `Terminal` `? Help` (status bar) | Opens or hides the terminal; shows the shortcuts |
 
 ### Web pages
@@ -476,7 +477,8 @@ Ctrl+E hides it · Ctrl+K shows the signature.
 **Run.** The widget at the top right names the selected configuration, "Current file" to begin
 with. Choosing another offers whatever the project defines: npm scripts, `make` and `just`
 targets, `.vscode/tasks.json`, and `[project.scripts]` from `pyproject.toml`. The choice lasts
-until you quit. Python files run with the project's virtual environment.
+until you quit. Python files run with the project's virtual environment. For HTML, Markdown and SVG,
+"Current file" opens the live preview in the browser.
 
 **Debug.** Click the gutter for a breakpoint, then Debug. Python and Node work with no setup, and
 values appear beside the code as you step. Anything else (arguments, Chrome, attaching to a

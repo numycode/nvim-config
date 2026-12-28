@@ -98,7 +98,7 @@ function M.register()
 
   overseer.register_template({
     name = CURRENT_FILE,
-    condition = { callback = function(search) return runners[search.filetype] ~= nil end },
+    condition = { filetype = vim.tbl_keys(runners) },
     builder = function()
       local _, buf = editor_window()
       return { cmd = assert(M.command(assert(buf, "No file is open"))) }
@@ -122,34 +122,75 @@ function M.register()
   })
 end
 
-local function start(name)
+--- Where Overseer looks for tasks: around the file being worked on.
+local function search_params()
   local _, buf = editor_window()
+  return {
+    dir = buf and vim.fs.dirname(vim.api.nvim_buf_get_name(buf)) or vim.fn.getcwd(),
+    filetype = buf and vim.bo[buf].filetype,
+  }
+end
+
+local function start(name)
   if not require("config.files").save_all() then
     return
   end
-  require("overseer").run_task({
-    name = name,
-    search_params = {
-      dir = buf and vim.fs.dirname(vim.api.nvim_buf_get_name(buf)) or vim.fn.getcwd(),
-      filetype = buf and vim.bo[buf].filetype,
-    },
-  }, function(task, err)
+  require("overseer").run_task({ name = name, search_params = search_params() }, function(task, err)
     if not task then
       if err then
         vim.notify(err .. "\nPick another run configuration.", vim.log.levels.WARN, { title = "Run" })
       end
       return
     end
-    M.selected = task.from_template.name
-    vim.cmd.redrawtabline()
     require("overseer").open({ enter = false })
   end)
 end
 
-function M.run() start(M.selected) end
+--- Run the selected configuration. For a web page or Markdown, "Current file"
+--- means the live preview.
+function M.run()
+  if M.selected ~= CURRENT_FILE then
+    start(M.selected)
+    return
+  end
+  local win, buf = editor_window()
+  if not win then
+    vim.notify("Open a file to run first.", vim.log.levels.WARN, { title = "Run" })
+  elseif require("config.preview").previewable(buf) then
+    if require("config.files").save_all() then
+      vim.api.nvim_set_current_win(win) -- the preview serves the current buffer
+      require("config.preview").start()
+    end
+  elseif runners[vim.bo[buf].filetype] then
+    start(CURRENT_FILE)
+  else
+    local name = vim.fs.basename(vim.api.nvim_buf_get_name(buf))
+    vim.notify(
+      name .. " cannot be run by itself. Pick a run configuration with ▾, beside ▶.",
+      vim.log.levels.WARN,
+      { title = "Run" }
+    )
+  end
+end
 
 --- Pick a configuration, run it, and keep it selected.
-function M.choose() start(nil) end
+function M.choose()
+  require("overseer.template").list(search_params(), function(templates)
+    local names = { CURRENT_FILE } -- always: it also opens pages, which Overseer knows nothing of
+    for _, template in ipairs(templates) do
+      if not template.hide and template.name ~= CURRENT_FILE then
+        names[#names + 1] = template.name
+      end
+    end
+    vim.ui.select(names, { prompt = "Run" }, function(name)
+      if name then
+        M.selected = name
+        vim.cmd.redrawtabline()
+        M.run()
+      end
+    end)
+  end)
+end
 
 --- Debug the current file, or a configuration from .vscode/launch.json. Resumes
 --- when already stopped at a breakpoint.

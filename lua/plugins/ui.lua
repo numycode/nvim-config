@@ -255,13 +255,18 @@ return {
           },
         },
         lualine_x = {
-          -- Only while the preview server runs, to show where it is and to stop it.
+          -- Opens a web page or Markdown in the browser. Stays while the server
+          -- runs, whatever file is open, to show where it is and to stop it.
           -- `cond` and the body are cheap reads -- see the comments in
           -- config.preview on why neither may require("livepreview") itself.
           {
-            function() return icons.get("󰓛 ", "") .. "Live :" .. preview.port end,
-            cond = function() return preview.running() end,
-            color = "DiagnosticOk",
+            function()
+              if preview.running() then
+                return look.pill("%#PillSoftGood#" .. icons.get("󰓛 ", "") .. "Live :" .. preview.port, "Soft")
+              end
+              return look.pill(icons.get("󰖟 ", "") .. "Live", "Soft")
+            end,
+            cond = function() return preview.running() or preview.previewable() end,
             on_click = function() preview.toggle() end,
           },
         },

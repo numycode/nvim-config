@@ -73,6 +73,18 @@ local ok, err = xpcall(function()
   vim.bo.filetype = "text"
   equal(run.command(0), nil, "no runner for text")
 
+  -- What Run does with a file it has no command for: open a page, or say so.
+  local notify, preview = vim.notify, require("config.preview")
+  local start, said, opened = preview.start, nil, 0
+  vim.notify = function(message) said = message end
+  preview.start = function() opened = opened + 1 end
+  run.run()
+  equal(said ~= nil and said:find("cannot be run by itself", 1, true) ~= nil, true, "run a text file")
+  vim.cmd.edit(vim.fn.tempname() .. ".html")
+  run.run()
+  equal(opened, 1, "run a web page")
+  vim.notify, preview.start = notify, start
+
   require("lazy").load({ plugins = { "mason-lspconfig.nvim", "nvim-dap" } })
   local languages = require("config.languages")
   equal(languages.servers("go"), { "gopls" }, "go servers")
