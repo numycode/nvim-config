@@ -373,6 +373,7 @@ local function show()
     return
   end
   local old = vim.api.nvim_create_buf(false, true)
+  vim.b[old].git_root = r.dir
   vim.api.nvim_buf_set_lines(old, 0, -1, false, vim.split((out.stdout:gsub("\r?\n$", "")), "\r?\n"))
   vim.bo[old].bufhidden = "wipe"
   vim.bo[old].modifiable = false
@@ -568,6 +569,8 @@ function M.commit(on_done)
   if not save_all() then
     return
   end
+  -- As it is now: the switch can change while git is still busy with the files.
+  local amending = amend
   -- Saving may have changed the list, so read it again before trusting the ticks.
   refresh(function()
     if #r:conflicts() > 0 then
@@ -586,7 +589,7 @@ function M.commit(on_done)
         left = left + 1
       end
     end
-    if #paths == 0 and not amend and not merging then
+    if #paths == 0 and not amending and not merging then
       local empty = #panel.changes == 0
       notify(empty and "Nothing to commit." or "Tick the files to commit first: click the box beside a name.")
       return
@@ -602,7 +605,7 @@ function M.commit(on_done)
 
     local function commit()
       local args = { "commit", "--message=" .. text }
-      if amend then
+      if amending then
         args[#args + 1] = "--amend"
       end
       -- Git only accepts a merge whole. Otherwise --only leaves out anything
