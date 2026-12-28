@@ -138,8 +138,8 @@ because the snacks picker looks for `fd`. If `~/.local/bin` is not on your `PATH
 adds it for its own run and tells you to persist it in your shell profile.
 
 The final step runs `:Lazy restore` twice, which installs the exact commits pinned in
-`lazy-lock.json` rather than updating to latest and also corrects drift when the first pass has
-to install a new plugin. It then verifies the requested Treesitter and Mason sets rather than
+`lazy-lock.json` rather than updating to latest. The second run moves plugins you already had to
+their new commits, which Lazy skips while it is installing missing ones. It then verifies the requested Treesitter and Mason sets rather than
 accepting an empty probe. Run `:Lazy update` yourself when you actually want newer plugins.
 
 ### Manual

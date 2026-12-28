@@ -636,11 +636,13 @@ because their output fits the pipe buffer, so nothing blocks and no SIGPIPE is r
   **`restore` does not restore in a run that also installs something.** Measured on Fedora:
   with a plugin missing *and* others sitting at newer-than-pinned commits, one `+Lazy! restore`
   left the drifted ones alone and **rewrote `lazy-lock.json` to record the drift** — the
-  opposite of the job. Run it a second time and it checks the drifted plugins back out and
-  leaves the lockfile byte-identical. `install.sh` therefore restores twice and rejects any
-  lockfile change; after a manual `git pull`, do the same before committing. A lockfile change
-  you did not intend is this bug, not an upstream bump. The fresh-machine path also remains
-  safe: the second pass is a no-op against an already-correct checkout.
+  opposite of the job. A second restore then reads that rewritten file, so on its own it can
+  confirm the drift instead of fixing it. `install.sh` therefore puts the original lockfile back
+  before each of its two passes and rejects any change that is left. By hand, after a `git pull`:
+  `:Lazy restore`, `git restore lazy-lock.json`, `:Lazy restore` again. A lockfile change you did
+  not intend is this bug, not an upstream bump. Measured 2026-12-28 on 0.12.4 with the script's
+  plugin step alone, upgrading a2fff2f to 9d89b6c: the old script stopped at "refusing to record
+  plugin drift", the new one left the lockfile unchanged and all 46 plugins at their pins.
 - **`node_modules/` is gitignored.** It holds a platform-specific tree-sitter binary; it was
   once committed (25MB, macOS-arm64) which broke portability. Fresh clones run `npm install`.
 
@@ -1187,7 +1189,7 @@ guidance: this file contains the migrated content and must be added with it.
 | Bootstrap could pull and execute an unrelated Neovim repository | Fixed: bootstrap verifies a normalized `origin` against `NVIM_CONFIG_REPO`, supports Git worktrees, and installs Git before verification on a full run |
 | Declining replacement still synchronized the rejected configuration | Fixed: refusal terminates before any Neovim command runs |
 | Lazy, parser and Mason failures were reported as success | Fixed: subprocess status and exactly one result marker are required; requested parser and Mason sets are compared explicitly |
-| One Lazy restore could preserve drift and rewrite the lockfile | Fixed: restore runs twice and the lockfile checksum must remain unchanged |
+| One Lazy restore could preserve drift and rewrite the lockfile | Fixed: restore runs twice, each time from the original lockfile, which must end up unchanged |
 | Upstream Neovim replacement deleted the old install first | Fixed: extraction and version validation happen in `/opt/nvim.new.$$`; activation keeps `/opt/nvim.old.$$` until the new binary and symlink are in place |
 | RHEL was treated as Fedora without enabling EPEL | Partially fixed: `rhel` is a separate branch and Rocky 9 resolved `ripgrep`/`fd-find` after CRB + EPEL; the rerun issue below remains |
 | Python interpreter settings leaked across LSP workspaces and were never cleared | Fixed: detection accepts a buffer/root, updates one client, and removes stale `python.pythonPath` values |

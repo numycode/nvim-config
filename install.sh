@@ -917,9 +917,9 @@ sync_neovim() {
   # `restore` installs the exact commits pinned in lazy-lock.json, which is
   # committed precisely so a fresh machine reproduces a known-good plugin set.
   # `sync` would update everything and rewrite the lockfile instead.
-  local lazy_cmd="+Lazy! restore" lazy_passes=2 lock_before=""
+  local lazy_cmd="+Lazy! restore" lazy_passes=2 lock=""
   if [[ -f "$REPO_DIR/lazy-lock.json" ]]; then
-    lock_before="$(cksum < "$REPO_DIR/lazy-lock.json")"
+    lock="$(< "$REPO_DIR/lazy-lock.json")"
   else
     lazy_cmd="+Lazy! install"
     lazy_passes=1
@@ -934,15 +934,20 @@ sync_neovim() {
 
   local lazy_out pass
   for ((pass = 1; pass <= lazy_passes; pass++)); do
+    # Installing a missing plugin makes Lazy rewrite the lockfile with whatever
+    # is checked out. Undo that, or the second pass restores the old commits.
+    [[ -n "$lock" ]] && printf '%s\n' "$lock" > "$REPO_DIR/lazy-lock.json"
     if ! lazy_out="$(nvim --headless "$lazy_cmd" +qa 2>&1)"; then
+      [[ -n "$lock" ]] && printf '%s\n' "$lock" > "$REPO_DIR/lazy-lock.json"
       [[ -n "$lazy_out" ]] && printf '%s\n' "$lazy_out"
       die "Lazy synchronization failed on pass $pass."
     fi
     [[ -n "$lazy_out" ]] && printf '%s\n' "$lazy_out" | grep -viE '^\s*$' || true
   done
 
-  if [[ -n "$lock_before" && "$lock_before" != "$(cksum < "$REPO_DIR/lazy-lock.json")" ]]; then
-    die "Lazy synchronization changed $REPO_DIR/lazy-lock.json; refusing to record plugin drift."
+  if [[ -n "$lock" && "$lock" != "$(< "$REPO_DIR/lazy-lock.json")" ]]; then
+    printf '%s\n' "$lock" > "$REPO_DIR/lazy-lock.json"
+    die "Some plugins could not be moved to the commits in $REPO_DIR/lazy-lock.json. The file is unchanged; run the installer again."
   fi
   ok "plugins installed"
 
