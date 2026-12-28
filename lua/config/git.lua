@@ -1136,7 +1136,7 @@ function M.parse_conflicts(lines)
 end
 
 --- The first line that still has a conflict marker, also one of an incomplete set.
---- shortcut: a lone ======= is not noticed, as it also underlines headings.
+--- A lone ======= is left out, as it also underlines headings: after_save() asks about it.
 ---@param lines string[]
 ---@return integer|nil
 function M.marker_line(lines)
@@ -1338,6 +1338,15 @@ local function after_save(buf)
   local path = vim.fs.relpath(r.dir, vim.api.nvim_buf_get_name(buf))
   if not path or not vim.list_contains(r:conflicts(), path) then
     return
+  end
+  -- What is left of a conflict, or a Markdown heading: only the reader can tell.
+  local line = vim.fn.index(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "=======") + 1
+  if line > 0 then
+    vim.fn.cursor(line, 1)
+    local question = ('Line %d is still "=======".\nIs %s resolved?'):format(line, path)
+    if vim.fn.confirm(question, "&Yes, it belongs there\n&Not yet", 2) ~= 1 then
+      return
+    end
   end
   r:run({ "--literal-pathspecs", "add", "--", path }, function()
     for _, win in ipairs(vim.fn.win_findbuf(buf)) do
