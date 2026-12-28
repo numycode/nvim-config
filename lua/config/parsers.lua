@@ -153,9 +153,11 @@ function M.remove_outdated()
 end
 
 -- Files opened while their parser was missing have no highlighting yet.
-local function highlight_open_files()
+---@param langs string[] the parsers just built, also those outside M.parsers
+local function highlight_open_files(langs)
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    local wanted = vim.api.nvim_buf_is_loaded(buf) and vim.list_contains(M.filetypes, vim.bo[buf].filetype)
+    local lang = vim.treesitter.language.get_lang(vim.bo[buf].filetype)
+    local wanted = vim.api.nvim_buf_is_loaded(buf) and vim.list_contains(langs, lang)
     if wanted and not vim.treesitter.highlighter.active[buf] then
       pcall(vim.treesitter.start, buf)
     end
@@ -230,7 +232,7 @@ function M.ensure(opts)
     if opts.timeout_ms and handle and handle.wait then
       handle:wait(opts.timeout_ms)
     elseif handle and handle.await then
-      handle:await(vim.schedule_wrap(highlight_open_files))
+      handle:await(vim.schedule_wrap(function() highlight_open_files(pending) end))
     end
   end)
 

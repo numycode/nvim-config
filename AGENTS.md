@@ -90,6 +90,7 @@ lua/config/
   git.lua               the whole git flow: Commit window, push, pull, branches, conflicts
   files.lua             new/rename/copy/delete, explorer buttons and menu, the terminal
   help.lua              the `?` box of shortcuts
+  pointer.lua           the shape of the mouse pointer, sent as OSC 22
   lsp.lua               capabilities() + on_attach() (buffer-local LSP keymaps)
   servers.lua           LSP servers + settings          <- also read by install.sh
   parsers.lua           treesitter parsers + ensure()   <- also read by install.sh
@@ -262,6 +263,13 @@ A new command goes in the action table, not on the status bar, in `actions.commo
 `files.add_bar()` sets the explorer's buttons once it is shown, and `snacks.lua` turns off the
 explorer's own Ctrl-K, Ctrl-T and `?`. Upstream's explorer rename also overwrites an existing
 file without asking, hence `files.lua`.
+
+**Mouse movement is dropped in `vim.on_key`** (`pointer.lua`), not mapped. A mapped `<MouseMove>`
+is a key like any other and would end a half-typed shortcut. iTerm2 takes X11 names for the shapes
+and the other terminals CSS names.
+
+**`silent! wall` can hang on a read-only file**: with `'confirm'` it asks a question that `silent!`
+hides. Use `files.save_all()`, which also reports what could not be saved.
 
 **Git goes through `config/git.lua` and nothing else.** gitsigns draws the gutter; the Commit window
 and its side-by-side diff are ours, and commit exactly the ticked files with `git commit --only`,
@@ -1420,6 +1428,7 @@ staging, Stage all and status bar tool buttons in the tables above.
 | Terminal | Ctrl+` and Ctrl+Space open and hide it from a file, while typing (Ctrl+` only) and from the explorer |
 | Files | new in a new folder, rename, copy, delete (no trash command here, so deleted for good), refusal to overwrite, button and right click |
 | Find action | ten commands before typing, all of them after |
+| Pointer | shape for each part of the screen, bytes sent and reset on exit, CSS and iTerm2 names; `dw`, `fm`, `cw`, which-key and a dialog unaffected by movement. Not seen in a real terminal |
 
 ### Still unverified
 

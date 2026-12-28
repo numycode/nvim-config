@@ -194,7 +194,10 @@ return {
         local pos = vim.fn.getmousepos()
         vim.api.nvim_set_current_win(pos.winid)
         vim.api.nvim_win_set_cursor(pos.winid, { pos.line, 0 })
-        if vim.fn.foldlevel(pos.line) > vim.fn.foldlevel(pos.line - 1) then
+        -- The level does not rise where one fold directly follows another, so ask 'foldexpr'.
+        vim.v.lnum = pos.line
+        local starts = vim.wo.foldmethod == "expr" and tostring(vim.api.nvim_eval(vim.wo.foldexpr)):sub(1, 1) == ">"
+        if starts or vim.fn.foldlevel(pos.line) > vim.fn.foldlevel(pos.line - 1) then
           vim.cmd("normal! za")
         elseif vim.bo.buftype == "" then
           require("dap").toggle_breakpoint()

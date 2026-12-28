@@ -124,7 +124,9 @@ end
 
 local function start(name)
   local _, buf = editor_window()
-  vim.cmd("silent! wall")
+  if not require("config.files").save_all() then
+    return
+  end
   require("overseer").run_task({
     name = name,
     search_params = {
@@ -156,7 +158,9 @@ function M.debug()
   if win then
     vim.api.nvim_set_current_win(win)
   end
-  vim.cmd("silent! wall")
+  if not require("config.files").save_all() then
+    return
+  end
   require("dap").continue()
 end
 

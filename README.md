@@ -9,7 +9,7 @@ JavaScript** (ts_ls, eslint, prettier, js-debug, Jest, Vitest). Also covers Lua,
 HTML/CSS/SCSS, JSON, YAML, TOML, Markdown, SQL and XML. Everything else installs on demand, as in
 VS Code: see [Other languages](#other-languages).
 
-New here? Press **Space** twice and type what you want to do. That one box finds files, symbols
+New here? Press **Space** twice and type what you want to do. That one box finds files
 and every command, with its shortcut beside it.
 
 ## Requirements
@@ -182,6 +182,7 @@ lua/config/
   git.lua                 the git flow: commit, push, pull, branches, conflicts
   files.lua               the file buttons and right-click menu, and the terminal
   help.lua                the box of shortcuts behind `?`
+  pointer.lua             the shape of the mouse pointer
   languages.lua           every other language, installed on demand
   run.lua                 run configurations: what Run, Debug and Stop do
   look.lua                transparency, pill shapes and colors, animations
@@ -433,6 +434,11 @@ Text objects: `af`/`if` function · `ac`/`ic` class · `aa`/`ia` parameter · `a
 With several cursors active, Left and Right cycle between them and Escape clears them.
 
 ### Mouse
+
+The pointer becomes a hand over buttons and lists, a text beam over text and an arrow pair on the
+lines that resize. That needs a terminal that lets programs set it (OSC 22): Ghostty, kitty, foot
+and iTerm2 3.5 do. Alacritty does not, WezTerm has it only as an open proposal, and Apple's
+Terminal and tmux are untested.
 
 | Target | Click |
 | --- | --- |

@@ -14,6 +14,7 @@ require("config.folder").setup()
 require("config.autocmds")
 require("config.git").setup()
 require("config.files").setup()
+require("config.pointer").setup()
 require("config.python")
 
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"

@@ -6,6 +6,8 @@
 -- it. gitsigns.nvim draws the gutter and the changes of a whole commit.
 local M = {}
 
+local function save_all() return require("config.files").save_all() end
+
 local function notify(message, level) vim.notify(message, level or vim.log.levels.INFO, { title = "Git" }) end
 
 local function fail(message) notify(message, vim.log.levels.ERROR) end
@@ -98,6 +100,20 @@ function Repo:stopped()
       fail(output)
     end
   end
+end
+
+--- Pop, apply or drop one stash. By its commit, since `stash@{0}` is another one as soon
+--- as anything else is put aside.
+---@param action "pop"|"apply"|"drop"
+---@param id string
+---@param on_done? fun()
+function Repo:stash(action, id, on_done)
+  local at = vim.fn.index(self:lines("stash", "list", "--format=%H"), id)
+  if at < 0 then
+    fail("Those changes are no longer put aside.")
+    return
+  end
+  self:run({ "stash", action, ("stash@{%d}"):format(at) }, on_done, { on_fail = self:stopped() })
 end
 
 --- What git is in the middle of, if anything.
@@ -489,7 +505,11 @@ end
 --- Go to the Commit window's message box, opening it if needed.
 ---@param r? config.git.Repo the current one by default
 function M.window(r)
-  if panel and r and panel.dir ~= r.dir then
+  r = r or repo()
+  if not r then
+    return
+  end
+  if panel and panel.dir ~= r.dir then
     close_panel() -- it is showing another repository
   end
   if panel then
@@ -502,15 +522,13 @@ function M.window(r)
     end)
     return
   end
-  r = r or repo()
-  if not r then
-    return
-  end
   if #r:conflicts() > 0 then
     M.conflicts(r)
     return
   end
-  vim.cmd("silent! wall") -- the list is of saved files
+  if not save_all() then -- the list is of saved files
+    return
+  end
   open_panel(r.dir)
   local prepared = r:operation() == "merge" and r:read("rev-parse", "--git-path", "MERGE_MSG")
   if prepared and get_message() == "" then
@@ -519,7 +537,7 @@ function M.window(r)
     set_message(table.concat(vim.tbl_filter(function(line) return line:sub(1, 1) ~= "#" end, lines), "\n"))
   end
   refresh(function() pcall(vim.api.nvim_win_set_cursor, panel.win, { 2, 0 }) end)
-  M.window()
+  M.window(r)
 end
 
 --- What the Commit shortcut and button do: open it, or close it when already in it.
@@ -543,11 +561,13 @@ function M.commit(on_done)
   local text = get_message()
   if text == "" then
     notify("Type a commit message first.", vim.log.levels.WARN)
-    M.window()
+    M.window(r)
     return
   end
 
-  vim.cmd("silent! wall")
+  if not save_all() then
+    return
+  end
   -- Saving may have changed the list, so read it again before trusting the ticks.
   refresh(function()
     if #r:conflicts() > 0 then
@@ -635,12 +655,15 @@ function M.toggle_amend()
 end
 
 function M.discard_file()
-  vim.cmd("silent! wall")
+  if not save_all() then
+    return
+  end
   local r = repo()
   local win = vim.api.nvim_get_current_win()
-  local path
+  local path, from
   if panel and (win == panel.win or win == panel.message_win) then
-    path = (selected() or {}).path
+    local change = selected() or {}
+    path, from = change.path, change.from
   elseif r and vim.bo.buftype == "" and vim.api.nvim_buf_get_name(0) ~= "" then
     path = vim.fs.relpath(r.dir, vim.api.nvim_buf_get_name(0))
   end
@@ -649,8 +672,10 @@ function M.discard_file()
     return
   end
   local tracked = r:read("cat-file", "-e", "HEAD:" .. path) ~= nil
-  local question = tracked and ("Throw away every change to %s?"):format(path) or ("%s is new. Delete it?"):format(path)
-  if not sure(question .. "\nThis cannot be undone.", tracked and "Discard" or "Delete") then
+  local question = tracked and ("Throw away every change to %s?"):format(path)
+    or from and ("Undo renaming %s to %s, and every change to it?"):format(from, path)
+    or ("%s is new. Delete it?"):format(path)
+  if not sure(question .. "\nThis cannot be undone.", (tracked or from) and "Discard" or "Delete") then
     return
   end
   close_compared()
@@ -667,6 +692,9 @@ function M.discard_file()
       Snacks.bufdelete({ buf = buf, force = true, wipe = true })
     end
     changed()
+    if from then
+      r:run({ "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", from })
+    end
   end)
 end
 
@@ -791,7 +819,9 @@ function M.pull(r, on_done)
     notify("This branch is not on a remote yet. Push it first.", vim.log.levels.WARN)
     return
   end
-  vim.cmd("silent! wall")
+  if not save_all() then
+    return
+  end
   notify("Checking for new commits...")
   r:run({ "fetch" }, function()
     local behind, ahead = (r:read("rev-list", "--left-right", "--count", "@{upstream}...HEAD") or ""):match(
@@ -833,7 +863,9 @@ end
 
 --- Switch branches, offering to carry uncommitted changes across.
 function Repo:switch(args)
-  vim.cmd("silent! wall")
+  if not save_all() then
+    return
+  end
   self:run(vim.list_extend({ "switch" }, args), function() notify("On branch " .. args[#args] .. ".") end, {
     on_fail = function(output)
       if not output:match("would be overwritten") then
@@ -845,14 +877,18 @@ function Repo:switch(args)
       then
         return
       end
+      local before = self:read("rev-parse", "--quiet", "--verify", "refs/stash")
       self:run({ "stash", "push", "--include-untracked", "--message", "Before switching branches" }, function()
+        local id = self:read("rev-parse", "--quiet", "--verify", "refs/stash")
+        if not id or id == before then
+          fail(output) -- git had nothing to put aside, so the top stash is an older one
+          return
+        end
         self:run(vim.list_extend({ "switch" }, args), function()
-          self:run({ "stash", "pop" }, function() notify("On branch " .. args[#args] .. ".") end, {
-            on_fail = self:stopped(),
-          })
+          self:stash("pop", id, function() notify("On branch " .. args[#args] .. ".") end)
         end, {
           on_fail = function(err)
-            self:run({ "stash", "pop" })
+            self:stash("pop", id)
             fail(err)
           end,
         })
@@ -1020,7 +1056,9 @@ function M.stash()
   if not r then
     return
   end
-  vim.cmd("silent! wall")
+  if not save_all() then
+    return
+  end
   ask("Name for the changes to put aside", function(name)
     r:run({ "stash", "push", "--include-untracked", "--message", name }, function() notify("Put aside.") end)
   end)
@@ -1032,26 +1070,26 @@ function M.stashes()
     return
   end
   local rows = {}
-  for _, line in ipairs(r:lines("stash", "list", "--format=%gd\t%s   %cr")) do
-    local ref, title = line:match("^(.-)\t(.*)$")
+  for _, line in ipairs(r:lines("stash", "list", "--format=%H\t%s   %cr")) do
+    local id, title = line:match("^(.-)\t(.*)$")
     rows[#rows + 1] = {
       title,
       function()
         menu(title, {
           {
             "Bring the changes back",
-            function() r:run({ "stash", "pop", ref }, nil, { on_fail = r:stopped() }) end,
+            function() r:stash("pop", id) end,
           },
           {
             "Bring them back and keep a copy",
-            function() r:run({ "stash", "apply", ref }, nil, { on_fail = r:stopped() }) end,
+            function() r:stash("apply", id) end,
           },
-          { "Show the changes", function() require("gitsigns").diff(ref .. "^1.." .. ref) end },
+          { "Show the changes", function() require("gitsigns").diff(id .. "^1.." .. id) end },
           {
             "Delete",
             function()
               if sure("Delete these changes for good?\n" .. title, "Delete") then
-                r:run({ "stash", "drop", ref })
+                r:stash("drop", id)
               end
             end,
           },
@@ -1097,6 +1135,18 @@ function M.parse_conflicts(lines)
   return found
 end
 
+--- The first line that still has a conflict marker, also one of an incomplete set.
+--- shortcut: a lone ======= is not noticed, as it also underlines headings.
+---@param lines string[]
+---@return integer|nil
+function M.marker_line(lines)
+  for number, line in ipairs(lines) do
+    if line:match("^<<<<<<< ") or line:match("^>>>>>>> ") or line:match("^||||||| ") then
+      return number
+    end
+  end
+end
+
 local conflict_ns = vim.api.nvim_create_namespace("git_conflicts")
 
 --- Lines of the conflict to keep.
@@ -1121,11 +1171,12 @@ local function scan(buf)
   if not vim.api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= "" then
     return
   end
-  local conflicts = M.parse_conflicts(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local conflicts, marker = M.parse_conflicts(lines), M.marker_line(lines)
   local had = vim.b[buf].git_conflicts
-  vim.b[buf].git_conflicts = #conflicts > 0 and #conflicts or nil
+  vim.b[buf].git_conflicts = marker and #conflicts or nil -- 0 with only part of a conflict left
   vim.api.nvim_buf_clear_namespace(buf, conflict_ns, 0, -1)
-  if #conflicts == 0 and not had then
+  if not marker and not had then
     return
   end
 
@@ -1143,7 +1194,7 @@ local function scan(buf)
     -- Half a file of markers does not parse, so every checker complains.
     vim.b[buf].git_conflict_diagnostics = vim.diagnostic.is_enabled({ bufnr = buf })
     vim.diagnostic.enable(false, { bufnr = buf })
-  elseif #conflicts == 0 then
+  elseif not marker then
     vim.diagnostic.enable(vim.b[buf].git_conflict_diagnostics ~= false, { bufnr = buf })
   end
 
@@ -1157,6 +1208,8 @@ local function scan(buf)
         { "keep_both", "Keep both", "Soft" },
         { "compare", "Side by side", "Soft" },
       })
+    elseif marker then
+      vim.wo[win][0].winbar = " Part of a conflict is left on line " .. marker .. ". Edit it by hand."
     elseif had then
       vim.wo[win][0].winbar = bar({ { "save", "All resolved: save the file to finish", "Green" } })
     end
@@ -1185,15 +1238,19 @@ function M.keep(side)
   end
 end
 
-for name, side in pairs({ keep_yours = "yours", keep_theirs = "theirs", keep_both = "both" }) do
+for name, action in pairs({
+  keep_yours = function() M.keep("yours") end,
+  keep_theirs = function() M.keep("theirs") end,
+  keep_both = function() M.keep("both") end,
+  next_conflict = function() M.next_conflict() end,
+  compare = function() require("gitsigns").diffthis() end,
+  save = function() vim.cmd("write") end,
+}) do
   NvimGit[name] = function()
-    vim.api.nvim_set_current_win(vim.fn.getmousepos().winid)
-    M.keep(side)
+    vim.api.nvim_set_current_win(vim.fn.getmousepos().winid) -- a click there does not focus it
+    action()
   end
 end
-function NvimGit.next_conflict() M.next_conflict() end
-function NvimGit.compare() require("gitsigns").diffthis() end
-function NvimGit.save() vim.cmd("write") end
 
 --- Everything resolved: finish what the conflict interrupted.
 ---@param r? config.git.Repo the current one by default
@@ -1249,10 +1306,10 @@ function M.conflicts(r)
       path,
       function()
         local full = vim.fs.joinpath(r.dir, path)
-        if vim.uv.fs_stat(full) and #M.parse_conflicts(vim.fn.readfile(full)) > 0 then
+        local marker = vim.uv.fs_stat(full) and M.marker_line(vim.fn.readfile(full))
+        if marker then
           vim.cmd.edit(vim.fn.fnameescape(full))
-          vim.fn.cursor(1, 1)
-          vim.fn.search("^<<<<<<< ", "cW")
+          vim.fn.cursor(marker, 1)
           return
         end
         -- Deleted on one side, or not text: nothing to merge line by line.

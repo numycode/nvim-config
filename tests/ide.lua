@@ -152,6 +152,8 @@ local ok, err = xpcall(function()
   pcall(sh, "merge", "main") -- stops on the conflict
   git.conflicts()
   equal(rows[1][1], "café.txt", "conflicted file")
+  equal(git.marker_line({ "a", "=======", ">>>>>>> b" }), 3, "part of a conflict")
+  equal(git.marker_line({ "Heading", "=======" }), nil, "a heading is not a conflict")
   vim.cmd("silent! %bwipeout!")
   assert(not require("config.tabs").render():find("Untitled"), "no tab for the blank window")
 

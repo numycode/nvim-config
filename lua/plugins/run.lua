@@ -15,7 +15,7 @@ return {
             "on_complete_notify",
             { "on_complete_dispose", require_view = { "SUCCESS", "FAILURE" } },
             -- Running a configuration again replaces the previous run.
-            "unique",
+            { "unique", compare = function(a, b) return a.name == b.name and a.cwd == b.cwd end },
           },
         },
       })
@@ -175,7 +175,16 @@ return {
     config = function()
       require("neotest").setup({
         adapters = {
-          require("neotest-python"),
+          require("neotest-python")({
+            python = function(root)
+              local command = require("neotest-python.base").get_python_command(root)
+              -- With uv.lock and no .venv yet, upstream returns uv's whole result, not the path in it.
+              if type(command[1]) == "table" then
+                command[1] = vim.trim(command[1].stdout)
+              end
+              return command
+            end,
+          }),
           require("neotest-jest")({}),
           require("neotest-vitest"),
         },

@@ -170,6 +170,24 @@ function M.copy_path()
   end
 end
 
+--- Save every open file, before something reads them from disk.
+---@return boolean saved false when a file could not be written, which it reports
+function M.save_all()
+  -- With 'confirm', a read-only file would raise a question that silent! hides.
+  local confirm = vim.o.confirm
+  vim.o.confirm = false
+  vim.cmd("silent! wall")
+  vim.o.confirm = confirm
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    local name = vim.api.nvim_buf_get_name(buf)
+    if vim.bo[buf].modified and vim.bo[buf].buftype == "" and name ~= "" then
+      notify(("Stopped: could not save %s"):format(short(name)), vim.log.levels.ERROR)
+      return false
+    end
+  end
+  return true
+end
+
 -- Terminal -----------------------------------------------------------------
 
 --- Open the terminal, go to it, or hide it when already in it.

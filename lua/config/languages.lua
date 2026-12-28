@@ -93,12 +93,13 @@ local function on_filetype(event)
     return
   end
 
+  -- Before looking for a server: some languages, such as CSV, only have a parser.
+  if not vim.list_contains(require("config.parsers").filetypes, filetype) then
+    start_highlighting(buf)
+  end
   local names = M.servers(filetype)
   if #names == 0 then
     return
-  end
-  if not vim.list_contains(require("config.parsers").filetypes, filetype) then
-    start_highlighting(buf)
   end
   if seen[filetype] or configured(names) then
     return

@@ -822,7 +822,8 @@ update_repo() {
     warn "Your locally changed lockfiles were replaced; 'git stash list' in $CONFIG_DIR has them."
     return 0
   fi
-  git -C "$CONFIG_DIR" stash pop -q --index
+  git -C "$CONFIG_DIR" stash pop -q --index ||
+    warn "Your lockfile changes are in 'git stash list' in $CONFIG_DIR; they could not be put back."
   return 1
 }
 
