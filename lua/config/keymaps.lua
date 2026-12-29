@@ -39,3 +39,6 @@ keymap("v", "K", ":m '<-2<CR>gv=gv", opts("Move selection up"))
 
 -- Paste over a selection without clobbering the unnamed register.
 keymap("v", "p", '"_dP', opts("Paste without yanking"))
+
+-- Use "x" as delete in Visual
+keymap("x", "<BS>", '"_d', opts("Delete selection"))
