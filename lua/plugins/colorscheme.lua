@@ -1,6 +1,5 @@
--- Three schemes are installed; switch live with <leader>uC.
--- tokyonight is the default because snacks.nvim and it share an author, so the
--- explorer/picker/dashboard/notifier highlight groups are all first-class.
+-- The default is colors/jetbrains-dark.lua, which repaints tokyonight. The others
+-- are there for the "View: Color scheme" action.
 return {
   {
     "folke/tokyonight.nvim",
@@ -15,7 +14,7 @@ return {
     },
     config = function(_, opts)
       require("tokyonight").setup(opts)
-      vim.cmd.colorscheme("tokyonight-night")
+      vim.cmd.colorscheme("jetbrains-dark")
     end,
   },
 

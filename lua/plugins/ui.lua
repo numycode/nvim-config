@@ -1,51 +1,10 @@
--- Backs the statusline's live-preview button. Kept in its own module because the
--- <leader>p keymaps in plugins/webpreview.lua drive the same toggle. Required in
+-- Backs the statusline's live-preview button. Required in
 -- lualine's `config` rather than here, for the reason gitbar_watch() is: this file
 -- is read during startup, and a bare `nvim` should pay for neither.
 local icons = require("config.icons")
+local actions = require("config.actions")
+local look = require("config.look")
 local preview
-
--- Custom-area highlights take literal colours rather than a highlight link, so pull
--- one from the active colorscheme instead of hardcoding a tokyonight blue.
-local function hl_fg(group)
-  local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = group, link = false })
-
-  return ok and hl.fg and string.format("#%06x", hl.fg) or nil
-end
-
--- Width of the explorer sidebar, or nil when it is closed.
-local function sidebar_width()
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    local buf = vim.api.nvim_win_get_buf(win)
-
-    if
-      vim.bo[buf].filetype == "snacks_layout_box"
-      and vim.api.nvim_win_get_config(win).relative == ""
-      and vim.api.nvim_win_get_position(win)[2] == 0
-    then
-      return vim.api.nvim_win_get_width(win)
-    end
-  end
-end
-
--- Width a tabline fragment occupies once its `%` escapes are resolved. This is how
--- bufferline sizes custom areas (bufferline/custom_area.lua), so the two agree.
-local function tabline_width(text) return vim.api.nvim_eval_statusline(text, { use_tabline = true }).width end
-
-local function filetype_label()
-  local filetype = vim.bo.filetype
-
-  if filetype == "" or not icons.enabled() then
-    return filetype
-  end
-
-  local name = vim.api.nvim_buf_get_name(0)
-  local icon = require("nvim-web-devicons").get_icon(vim.fs.basename(name), vim.fn.fnamemodify(name, ":e"), {
-    default = true,
-  })
-
-  return icon and (icon .. " " .. filetype) or filetype
-end
 
 local function which_key_label(key)
   if icons.enabled() then
@@ -64,7 +23,7 @@ local function which_key_label(key)
     :gsub("<[sS]%-(.-)>", "Shift-%1")
 end
 
--- State behind the statusline's git widgets: the Neogit button and the JetBrains
+-- State behind the statusline's git widgets: the Commit button and the JetBrains
 -- ↑2 ↓1 divergence counter.
 --
 -- lualine renders on every redraw, many times a second while scrolling, so the
@@ -186,16 +145,39 @@ local function gitbar_watch()
     callback = function() gitbar_refresh(true) end,
   })
 
-  -- A glob rather than the individual names: Neogit emits a family of these
-  -- (NeogitPushComplete, NeogitCommitComplete, NeogitBranchCheckout, ...) and
-  -- every one of them can move the counts.
+  -- Fired by config/git.lua after every git command it runs.
   vim.api.nvim_create_autocmd("User", {
     group = group,
-    pattern = "Neogit*",
+    pattern = "GitChanged",
     callback = function() gitbar_refresh(true) end,
   })
 
   gitbar_refresh(true)
+end
+
+-- A pill along the bottom that runs an action.
+local function button(label, name)
+  return { function() return look.pill(label, "Soft") end, on_click = function() actions.run(name) end }
+end
+
+local mode_pills = {
+  i = "Insert",
+  v = "Visual",
+  V = "Visual",
+  ["\22"] = "Visual",
+  s = "Visual",
+  R = "Replace",
+  c = "Command",
+  t = "Terminal",
+}
+
+-- The one thing about Vim that trips up a newcomer, said where they look.
+local function mode_pill(text)
+  local mode = vim.fn.mode()
+  if vim.bo.buftype == "" then
+    text = ({ n = "i to type", i = "Esc to stop typing" })[mode] or text
+  end
+  return look.pill(text, mode_pills[mode] or "Normal")
 end
 
 return {
@@ -211,127 +193,85 @@ return {
     dependencies = { "nvim-tree/nvim-web-devicons" },
     opts = {
       options = {
-        theme = "auto",
+        -- The bar itself is empty space; the pills bring their own colours.
+        theme = function()
+          local plain =
+            { fg = ("#%06x"):format(vim.api.nvim_get_hl(0, { name = "LookMuted" }).fg or 0x7a7e85), bg = "NONE" }
+          return { normal = { a = plain, b = plain, c = plain } }
+        end,
         globalstatus = true,
-        component_separators = { left = "", right = "" },
-        section_separators = { left = "", right = "" },
-        disabled_filetypes = {
-          statusline = { "snacks_dashboard" },
-        },
+        component_separators = "",
+        section_separators = "",
       },
       sections = {
-        lualine_a = { "mode" },
+        lualine_a = { { "mode", fmt = mode_pill } },
         lualine_b = {
-          -- Opens the Neogit status buffer -- the same thing <leader>gg does, as
-          -- a mouse target, so the git UI is reachable without knowing the
-          -- keymap. The statusline counterpart to the tabline's 󰉋 Files button,
-          -- and nf-md-git to that button's nf-md-folder: both live in the
-          -- U+F0000 material-design block this config draws its icons from.
-          --
-          -- Hidden outside a git repo, where clicking it could only ever fail.
-          -- `cond` is a plain boolean read of the cache; see `gitbar`.
+          -- Opens the Commit window. Hidden outside a git repo, where clicking it
+          -- could only ever fail. `cond` is a plain read of the cache; see `gitbar`.
           {
-            function() return icons.get("󰊢", "Git") end,
+            function() return look.pill(icons.get("󰊢 ", "") .. "Commit", "Soft") end,
             cond = function() return gitbar.in_repo end,
-            on_click = function() vim.cmd("Neogit") end,
+            on_click = function() require("config.git").toggle() end,
           },
           {
             "branch",
             icon = "",
+            fmt = function(name) return name ~= "" and icons.get("\u{e0a0} ", "") .. name or "" end,
             -- Clickable, like the branch widget in the JetBrains status bar.
             -- lualine wraps the component in a `%<n>@...@` click label, which
             -- only resolves because `mouse = "a"` is set in options.lua.
-            on_click = function() Snacks.picker.git_branches() end,
+            on_click = function() require("config.git").branches() end,
           },
           -- Divergence from upstream. Both `cond` and the body are pure reads of
           -- the cache above; the git call happens on the autocmds in
           -- gitbar_watch(), never here. See the comment on `gitbar`.
           --
-          -- Clicking does what the arrow is telling you: ↑ means commits are
-          -- sitting here unsent, ↓ means commits are waiting to come down. Both
-          -- at once is a genuine fork in the road -- pushing would be rejected
-          -- and pulling may conflict -- so that one opens the panel and lets you
-          -- look before acting.
+          -- Clicking does what the arrow is telling you: ↑ pushes, ↓ pulls. With
+          -- both, pulling comes first, because the push would be rejected.
           {
             function() return gitbar.text end,
             cond = function() return gitbar.text ~= "" end,
             on_click = function()
-              local neogit = require("neogit")
-
-              if gitbar.ahead > 0 and gitbar.behind > 0 then
-                vim.cmd("Neogit")
-              elseif gitbar.ahead > 0 then
-                neogit.action("push", "to_pushremote")()
+              local git = require("config.git")
+              if gitbar.behind > 0 then
+                git.pull()
               else
-                neogit.action("pull", "from_pushremote")()
+                git.push()
               end
             end,
           },
-          {
-            "diff",
-            symbols = { added = " ", modified = " ", removed = " " },
-          },
         },
         lualine_c = {
-          { "filename", path = 1, symbols = { modified = " ", readonly = " " } },
+          {
+            "filename",
+            path = 1,
+            symbols = { modified = "●", readonly = "read-only" },
+            cond = function() return vim.bo.buftype == "" end,
+          },
           {
             "diagnostics",
-            symbols = { error = " ", warn = " ", info = " ", hint = " " },
+            symbols = { error = "● ", warn = "▲ ", info = "■ ", hint = "◆ " },
+            on_click = function() actions.run("Window: Problems") end,
           },
         },
         lualine_x = {
-          -- Run-in-browser button, on the buffers the preview server can serve.
-          -- 󰖟 starts it, 󰓛 stops it; both glyphs come from the same U+F0000
-          -- material-design block as the 󰊢 and 󰉋 buttons. The port is shown while
-          -- it is up so the URL is guessable without opening the browser again.
-          --
+          -- Opens a web page or Markdown in the browser. Stays while the server
+          -- runs, whatever file is open, to show where it is and to stop it.
           -- `cond` and the body are cheap reads -- see the comments in
           -- config.preview on why neither may require("livepreview") itself.
           {
             function()
-              local label = preview.running() and ("Live :" .. preview.port) or "Live"
-
-              return icons.get(preview.running() and "󰓛 " or "󰖟 ", "") .. label
+              if preview.running() then
+                return look.pill("%#PillSoftGood#" .. icons.get("󰓛 ", "") .. "Live :" .. preview.port, "Soft")
+              end
+              return look.pill(icons.get("󰖟 ", "") .. "Live", "Soft")
             end,
-            cond = function() return preview.previewable() end,
-            color = function() return preview.running() and "DiagnosticOk" or nil end,
+            cond = function() return preview.running() or preview.previewable() end,
             on_click = function() preview.toggle() end,
           },
-          -- Today's Hackatime total, refreshed from wakatime-cli at most once a
-          -- minute. The __wakatime_statusline tag is what the plugin looks for
-          -- before injecting its own copy of this component -- finding ours, it
-          -- leaves the section alone instead of calling lualine.setup() again at
-          -- runtime. `cond` reads package.loaded rather than requiring the module,
-          -- so the statusline never drags it in ahead of VeryLazy. A failed refresh
-          -- writes only to stderr, so the component simply empties.
-          {
-            function()
-              local status = require("wakatime").statusline()
-
-              return status ~= "" and (icons.get("󱑆 ", "") .. status) or ""
-            end,
-            cond = function() return package.loaded.wakatime ~= nil end,
-            __wakatime_statusline = true,
-          },
-          -- Active LSP clients for the current buffer.
-          {
-            function()
-              local clients = vim.lsp.get_clients({ bufnr = 0 })
-              if #clients == 0 then
-                return ""
-              end
-
-              local names = vim.tbl_map(function(client) return client.name end, clients)
-
-              table.sort(names)
-              return " " .. table.concat(names, ", ")
-            end,
-            cond = function() return vim.bo.buftype == "" end,
-          },
-          filetype_label,
         },
-        lualine_y = { "progress" },
-        lualine_z = { "location" },
+        lualine_y = { button("Terminal", "Window: Terminal"), button("? Help", "Help: Shortcuts") },
+        lualine_z = { { "location", fmt = function(text) return look.pill(vim.trim(text), "Active") end } },
       },
       extensions = { "lazy", "man", "quickfix" },
     },
@@ -347,131 +287,50 @@ return {
     end,
   },
 
-  -- Editor tabs across the top, with a JetBrains-style project button at the left.
+  -- The command line, search and yes/no questions, in a box in the middle.
   {
-    "akinsho/bufferline.nvim",
-    event = "VeryLazy",
-    dependencies = { "nvim-tree/nvim-web-devicons" },
-    init = function()
-      -- Tabline click labels can only reach global functions (`:h statusline`), which
-      -- is why this hangs off `_G` rather than living in the spec. Neovim calls it as
-      -- (minwid, clicks, button, modifiers); none of that matters here.
-      _G.NvimTabline = {
-        toggle_explorer = function()
-          -- `Snacks.picker.get` filters out closed pickers, so a hit means it is open.
-          local explorer = Snacks.picker.get({ source = "explorer" })[1]
-
-          if explorer then
-            explorer:close()
-          else
-            Snacks.explorer()
-          end
-        end,
-      }
-
-      -- Tabs would otherwise be drawn over the dashboard splash. lualine excludes it
-      -- via `disabled_filetypes`; bufferline has no equivalent, and its own
-      -- `toggle_bufferline` re-pins `showtabline` on every redraw, overriding anything
-      -- set here. Hence `auto_toggle_bufferline = false` below: the option is ours.
-      local group = vim.api.nvim_create_augroup("bufferline-dashboard", { clear = true })
-
-      vim.api.nvim_create_autocmd("FileType", {
-        group = group,
-        pattern = "snacks_dashboard",
-        callback = function() vim.o.showtabline = 0 end,
-      })
-      vim.api.nvim_create_autocmd("BufEnter", {
-        group = group,
-        callback = function()
-          if vim.bo.filetype ~= "snacks_dashboard" then
-            vim.o.showtabline = 2
-          end
-        end,
-      })
-    end,
+    "rachartier/tiny-cmdline.nvim",
+    lazy = false,
     opts = {
-      options = {
-        mode = "buffers",
-        diagnostics = "nvim_lsp",
-        get_element_icon = function(element)
-          if not icons.enabled() then
-            return "", nil
-          end
-
-          local name = vim.fs.basename(element.path or "")
-          local extension = element.extension or vim.fn.fnamemodify(name, ":e")
-
-          return require("nvim-web-devicons").get_icon(name, extension, { default = true })
-        end,
-        buffer_close_icon = "x",
-        modified_icon = "+",
-        left_trunc_marker = "<",
-        right_trunc_marker = ">",
-        diagnostics_indicator = function(_, _, diagnostics)
-          local icons = { error = " ", warning = " " }
-          local result = ""
-
-          for level, count in pairs(diagnostics) do
-            local icon = icons[level]
-            if icon then
-              result = result .. icon .. count
-            end
-          end
-
-          return result
-        end,
-        -- Thin separators work in every terminal; the slanted defaults live in
-        -- Nerd Font's private-use area and would survive a runtime icon toggle.
-        separator_style = "thin",
-        show_buffer_close_icons = true,
-        show_close_icon = false,
-        always_show_bufferline = true,
-        auto_toggle_bufferline = false,
-        -- The project button, JetBrains style: pinned top-left, toggles the sidebar.
-        --
-        -- This deliberately replaces bufferline's `offsets` rather than using it.
-        -- A custom area is concatenated into the tabline verbatim, so a statusline
-        -- click label survives, whereas an offset sizes its text with `nvim_strwidth`
-        -- and would count the escapes as visible characters. But offsets also render
-        -- *before* custom areas, so keeping one would shove the button 41 columns
-        -- right the moment the sidebar opened -- a toggle that runs away from the
-        -- pointer. So the area does the offset's job too: pad the tabs clear of the
-        -- sidebar and draw the separator that lines up with the window split.
-        custom_areas = {
-          left = function()
-            local label = "  " .. icons.get("󰉋 ", "") .. "Files "
-            local areas = {
-              {
-                text = "%@v:lua.NvimTabline.toggle_explorer@" .. label .. "%X",
-                fg = hl_fg("Directory"),
-              },
-            }
-            local width = sidebar_width()
-
-            if width then
-              local pad = math.max(width - tabline_width(label), 0)
-
-              -- `WinSeparator` rather than `BufferLineOffsetSeparator`: this character
-              -- continues the window split at that column, and the core group is
-              -- always defined, whereas bufferline's only exists once it has rendered.
-              areas[#areas + 1] = {
-                text = string.rep(" ", pad) .. "│",
-                fg = hl_fg("WinSeparator"),
-              }
-            end
-
-            return areas
-          end,
+      width = { value = "60%", min = 40, max = 88 },
+      position = { x = "50%", y = "25%" },
+      native_types = {},
+      native_dialogs = false,
+      stack_dialog = true,
+      title = {
+        enabled = true,
+        pos = "left",
+        formats = {
+          { type = "/", title = " Find in file " },
+          { type = "?", title = " Find in file " },
+          { type = ":", pattern = "^%%s/", title = " Replace in file " },
+          { type = ":", title = " Command " },
+          { title = " Input " },
         },
       },
     },
-    keys = {
-      { "<S-h>", "<cmd>BufferLineCyclePrev<CR>", desc = "Previous buffer" },
-      { "<S-l>", "<cmd>BufferLineCycleNext<CR>", desc = "Next buffer" },
-      { "<leader>bp", "<cmd>BufferLineTogglePin<CR>", desc = "Toggle pin" },
-      { "<leader>br", "<cmd>BufferLineCloseRight<CR>", desc = "Close buffers to the right" },
-      { "<leader>bl", "<cmd>BufferLineCloseLeft<CR>", desc = "Close buffers to the left" },
-    },
+  },
+
+  -- The cursor glides instead of jumping.
+  {
+    "sphamba/smear-cursor.nvim",
+    event = "VeryLazy",
+    opts = function()
+      return {
+        enabled = look.animate,
+        stiffness = 0.8,
+        trailing_stiffness = 0.6,
+        damping = 0.95,
+        distance_stop_animating = 0.5,
+        time_interval = 10,
+        -- Typing should feel instant.
+        smear_insert_mode = false,
+        -- The command line is a floating box, which the plugin looks for at the bottom.
+        smear_to_cmd = false,
+        -- What to fade into when the background has no colour to read.
+        transparent_bg_fallback_color = "#1e1f22",
+      }
+    end,
   },
 
   -- Breadcrumbs in the winbar: path > Class > method, clickable and navigable.
@@ -483,16 +342,10 @@ return {
       -- Dropbar's icon-disable path replaces its providers with blank tables,
       -- and upstream has no supported way to restore them at runtime. Keep the
       -- breadcrumbs font-safe in both modes rather than maintain plugin internals.
-      icons = { enable = false },
+      icons = { enable = false, ui = { bar = { separator = " › ", extends = "…" } } },
       bar = {
-        -- Keep the winbar out of special buffers.
-        --
-        -- `gitcommit` is excluded by name rather than left to the
-        -- `winbar ~= ""` test above: dropbar attaches on BufEnter and FileType
-        -- as well as BufWinEnter, and measured on this config it *did* claim
-        -- neogit's commit editor, rendering "󰉋 .git  COMMIT_EDITMSG". The
-        -- Commit button that lua/config/autocmds.lua puts there is worth more
-        -- than a breadcrumb for a path with no structure to break down.
+        -- Keep the winbar out of special buffers, and off windows whose winbar
+        -- already holds buttons (config/git.lua).
         enable = function(buf, win, _)
           if
             not vim.api.nvim_buf_is_valid(buf)
@@ -509,13 +362,6 @@ return {
         end,
       },
     },
-    keys = {
-      {
-        "<leader>cp",
-        function() require("dropbar.api").pick() end,
-        desc = "Pick breadcrumb",
-      },
-    },
   },
 
   -- Sticky scroll: pin the enclosing function/class signature to the top.
@@ -527,16 +373,10 @@ return {
       multiline_threshold = 1,
       trim_scope = "outer",
     },
-    keys = {
-      {
-        "<leader>uc",
-        function() require("treesitter-context").toggle() end,
-        desc = "Toggle sticky context",
-      },
-    },
   },
 
-  -- Keymap discovery. This is what replaces JetBrains muscle memory.
+  -- Shows what can follow g, z, [, ] and Ctrl+W. IDE actions are found by name
+  -- instead, with Find Action.
   {
     "folke/which-key.nvim",
     event = "VeryLazy",
@@ -548,31 +388,9 @@ return {
       icons = { mappings = false },
       replace = { key = { which_key_label } },
       spec = {
-        { "<leader>b", group = "buffer" },
-        { "<leader>c", group = "code" },
-        { "<leader>f", group = "find" },
-        { "<leader>g", group = "git" },
-        { "<leader>gh", group = "changes in this file" },
-        { "<leader>go", group = "github" },
-        { "<leader>gx", group = "conflict" },
-        { "<leader>m", group = "multicursor" },
-        { "<leader>p", group = "preview" },
-        { "<leader>r", group = "refactor" },
-        { "<leader>s", group = "search" },
-        { "<leader>S", group = "session" },
-        { "<leader>t", group = "terminal" },
-        { "<leader>u", group = "ui toggles" },
-        { "<leader>x", group = "diagnostics" },
-        { "[", group = "prev" },
+        { "[", group = "previous" },
         { "]", group = "next" },
-        { "g", group = "goto" },
-      },
-    },
-    keys = {
-      {
-        "<leader>?",
-        function() require("which-key").show({ global = false }) end,
-        desc = "Buffer keymaps",
+        { "g", group = "go to" },
       },
     },
   },

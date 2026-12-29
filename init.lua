@@ -1,11 +1,21 @@
--- Set leader keys before loading plugins.
+-- Shortcuts are JetBrains-style (lua/config/actions.lua), so there are no leader
+-- menus. Some plugins still read these.
 vim.g.mapleader = " "
 vim.g.maplocalleader = "\\"
 
 require("config.icons").setup()
 require("config.options")
+require("config.look").setup()
+require("config.dialog").setup()
 require("config.keymaps")
+require("config.actions").setup()
+require("config.tabs").setup()
+require("config.folder").setup()
 require("config.autocmds")
+require("config.git").setup()
+require("config.files").setup()
+require("config.pointer").setup()
+require("config.browser").setup()
 require("config.python")
 
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
@@ -32,7 +42,7 @@ require("lazy").setup({
   spec = {
     { import = "plugins" },
   },
-  install = { colorscheme = { "tokyonight-night", "habamax" } },
+  install = { colorscheme = { "jetbrains-dark", "habamax" } },
   -- No plugin here uses luarocks; skip the hererocks bootstrap.
   rocks = { enabled = false },
   checker = {
@@ -44,9 +54,10 @@ require("lazy").setup({
   },
   performance = {
     rtp = {
-      -- netrw is replaced by the snacks explorer; the rest are archive and
+      -- netrw, and `dir` from Neovim 0.13, are replaced by the snacks explorer; the rest are archive and
       -- tutorial helpers this config never uses.
       disabled_plugins = {
+        "dir",
         "gzip",
         "netrwPlugin",
         "rplugin",

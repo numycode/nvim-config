@@ -7,7 +7,6 @@ local filetypes = ts.filetypes
 local function textobjects()
   local select = require("nvim-treesitter-textobjects.select")
   local move = require("nvim-treesitter-textobjects.move")
-  local swap = require("nvim-treesitter-textobjects.swap")
 
   local function map(mode, lhs, rhs, desc) vim.keymap.set(mode, lhs, rhs, { silent = true, desc = desc }) end
 
@@ -44,22 +43,19 @@ local function textobjects()
     local lhs, fn, query, desc = entry[1], entry[2], entry[3], entry[4]
     map({ "n", "x", "o" }, lhs, function() move[fn](query, "textobjects") end, desc)
   end
-
-  map("n", "<leader>cx", function() swap.swap_next("@parameter.inner") end, "Swap parameter next")
-
-  map("n", "<leader>cX", function() swap.swap_previous("@parameter.inner") end, "Swap parameter previous")
 end
 
 return {
   {
     "windwp/nvim-ts-autotag",
-    -- Limited to filetypes that actually have a parser installed; the previous
-    -- list included TS/Svelte/Vue, for which autotag silently did nothing.
+    -- Limited to filetypes that actually have a parser installed; autotag
+    -- silently does nothing for the rest.
     ft = {
       "html",
       "javascript",
       "javascriptreact",
       "markdown",
+      "typescriptreact",
       "xml",
     },
     opts = {},
@@ -84,7 +80,7 @@ return {
       local nvim_treesitter = require("nvim-treesitter")
       nvim_treesitter.setup()
 
-      -- Fetch any parser that is missing, asynchronously so startup is not
+      -- Fetch any parser that is missing or outdated, asynchronously so startup is not
       -- blocked. install.sh sets NVIM_PARSERS_MANAGED=1 and drives the same
       -- function synchronously instead: without the guard both run in the same
       -- instance and race over the same downloads.

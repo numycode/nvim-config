@@ -4,19 +4,8 @@ return {
   {
     "saghen/blink.cmp",
     event = { "InsertEnter", "CmdlineEnter" },
-    dependencies = {
-      {
-        "L3MON4D3/LuaSnip",
-        dependencies = { "rafamadriz/friendly-snippets" },
-        -- blink is pulled in during startup by config.lsp.capabilities(), and
-        -- lazy.nvim always loads dependencies with their parent, so LuaSnip
-        -- itself cannot be deferred. Scanning the friendly-snippets collection
-        -- can be, which is the bulk of the cost.
-        config = function()
-          vim.schedule(function() require("luasnip.loaders.from_vscode").lazy_load() end)
-        end,
-      },
-    },
+    -- Read by blink's own snippet source; Neovim expands them natively.
+    dependencies = { "rafamadriz/friendly-snippets" },
     -- Tagged releases ship a prebuilt Rust fuzzy matcher, downloaded on first
     -- run, so no build step and no Rust toolchain are required. If the download
     -- is unavailable on some platform, set `fuzzy.implementation = "lua"` below.
@@ -28,7 +17,6 @@ return {
       -- placeholders, <C-space> menu/docs, <C-e> hide, <C-k> signature help.
       -- Matches what JetBrains does, unlike the vim-native <C-y>.
       keymap = { preset = "super-tab" },
-      snippets = { preset = "luasnip" },
       appearance = {
         nerd_font_variant = "mono",
       },

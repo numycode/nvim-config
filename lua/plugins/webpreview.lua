@@ -15,22 +15,12 @@ return {
     -- Loaded by the command, so a bare `nvim` pays nothing for it. The button in
     -- the statusline goes through `:LivePreview` for exactly this reason.
     cmd = "LivePreview",
-    keys = {
-      -- Start and stop go through config.preview rather than straight at the
-      -- commands, for the `silent` and for the Linux fswatch recovery -- see the
-      -- comments there. `pick` has neither problem and stays a plain command.
-      { "<leader>pp", function() require("config.preview").toggle() end, desc = "Toggle live preview" },
-      { "<leader>po", function() require("config.preview").start() end, desc = "Open live preview in browser" },
-      { "<leader>pf", "<cmd>LivePreview pick<CR>", desc = "Pick a file to preview" },
-      { "<leader>px", function() require("config.preview").stop() end, desc = "Stop live preview server" },
-    },
     config = function()
       -- `require("livepreview").setup()` is marked deprecated upstream; this is
       -- the current entry point.
       require("livepreview.config").set({
         port = require("config.preview").port,
-        -- "default" means vim.ui.open, i.e. whatever the OS opens an http:// URL
-        -- with. Anything else is a shell command the plugin appends the URL to,
+        -- "default" means vim.ui.open, which config/browser.lua wraps. Anything else is a shell command the plugin appends the URL to,
         -- which would need a per-OS branch to stay portable.
         browser = "default",
         -- Webroot is the cwd rather than the file's own directory, so `../` and
@@ -43,7 +33,7 @@ return {
         -- advertises "snacks.picker" the picker module has no `snacks` function
         -- to resolve to. The value validates, then fails at use with "config
         -- option 'picker' invalid" -- verified, that notification is all
-        -- <leader>pf produced. The auto-detect branch handles snacks properly,
+        -- the picker produced. The auto-detect branch handles snacks properly,
         -- through `vimui` + `snacks.picker.select`.
         picker = "",
       })

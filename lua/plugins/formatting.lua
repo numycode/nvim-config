@@ -3,30 +3,15 @@ return {
     "stevearc/conform.nvim",
     event = { "BufWritePre" },
     cmd = { "ConformInfo", "FormatDisable", "FormatEnable" },
-    keys = {
-      {
-        "<leader>cf",
-        function() require("conform").format({ async = true, lsp_format = "fallback" }) end,
-        mode = { "n", "v" },
-        desc = "Format buffer",
-      },
-      {
-        "<leader>uF",
-        function()
-          vim.g.disable_autoformat = not vim.g.disable_autoformat
-          vim.notify("Format on save " .. (vim.g.disable_autoformat and "disabled" or "enabled"), vim.log.levels.INFO)
-        end,
-        desc = "Toggle format on save",
-      },
-    },
     opts = {
+      default_format_opts = { lsp_format = "fallback" },
       format_on_save = function(bufnr)
-        -- Honour the FormatDisable/FormatEnable commands and <leader>uF.
+        -- Honour the FormatDisable/FormatEnable commands and the toggle action.
         if vim.g.disable_autoformat or vim.b[bufnr].disable_autoformat then
           return nil
         end
 
-        return { timeout_ms = 1000, lsp_format = "fallback" }
+        return { timeout_ms = 1000 }
       end,
       formatters_by_ft = {
         css = { "prettierd" },
@@ -41,8 +26,12 @@ return {
         scss = { "prettierd" },
         sh = { "shfmt" },
         toml = { "taplo" },
+        typescript = { "prettierd" },
+        typescriptreact = { "prettierd" },
         yaml = { "prettierd" },
-        ["_"] = { "trim_whitespace" },
+        -- "prefer", or trimming would count as a formatter and the fallback to the
+        -- language server would never happen.
+        ["_"] = { "trim_whitespace", lsp_format = "prefer" },
       },
     },
     config = function(_, opts)

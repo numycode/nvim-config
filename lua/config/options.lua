@@ -6,6 +6,7 @@ opt.clipboard = "unnamedplus"
 opt.completeopt = { "menu", "menuone", "noselect" }
 opt.confirm = true
 opt.cursorline = true
+opt.fillchars = { eob = " " }
 opt.expandtab = true
 opt.ignorecase = true
 opt.inccommand = "split"
@@ -38,6 +39,7 @@ opt.pumheight = 10
 opt.smoothscroll = true
 opt.splitkeep = "screen"
 opt.winborder = "rounded"
+opt.pumborder = "rounded"
 opt.sessionoptions = {
   "buffers",
   "curdir",
@@ -49,8 +51,8 @@ opt.sessionoptions = {
   "winsize",
 }
 
--- Folding driven by the LSP, with a treesitter fallback. `vim.lsp.foldexpr` is
--- a 0.11+ builtin, which is why nvim-ufo is not needed.
+-- Folding driven by the LSP; without a server that folds, a file has no folds.
+-- `vim.lsp.foldexpr` is a 0.11+ builtin, which is why nvim-ufo is not needed.
 opt.foldmethod = "expr"
 opt.foldexpr = "v:lua.vim.lsp.foldexpr()"
 opt.foldtext = ""

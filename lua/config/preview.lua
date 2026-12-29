@@ -1,5 +1,5 @@
 -- Shared state for the live preview: the statusline button in lua/plugins/ui.lua
--- and the <leader>p keymaps in lua/plugins/webpreview.lua both go through here,
+-- and the preview actions in lua/config/actions.lua both go through here,
 -- so "is it running" and "can this buffer be previewed" have one answer.
 local M = {}
 
@@ -15,15 +15,17 @@ M.port = 5500
 -- other buffer `find_supported_buf()` stumbles on. Better to show no button.
 local EXTENSIONS = { "%.html$", "%.md$", "%.markdown$", "%.adoc$", "%.asciidoc$", "%.svg$" }
 
---- Whether the current buffer is one the preview server can serve.
+--- Whether a buffer, by default the current one, is one the preview server can serve.
 --- Called from a lualine `cond`, so it must stay a name lookup and a few pattern
 --- matches -- no shelling out, no plugin loading.
-function M.previewable()
-  if vim.bo.buftype ~= "" then
+---@param buf? integer
+function M.previewable(buf)
+  buf = buf or 0
+  if vim.bo[buf].buftype ~= "" then
     return false
   end
 
-  local name = vim.api.nvim_buf_get_name(0)
+  local name = vim.api.nvim_buf_get_name(buf)
 
   for _, pattern in ipairs(EXTENSIONS) do
     if name:match(pattern) then

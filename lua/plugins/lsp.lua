@@ -25,8 +25,8 @@ return {
   },
   {
     "mason-org/mason-lspconfig.nvim",
-    -- Deferred to the first real buffer so that bare `nvim` (the dashboard)
-    -- never pays for the LSP chain, which drags in blink.cmp and LuaSnip.
+    -- Deferred to the first real buffer so that bare `nvim` (the file tree)
+    -- never pays for the LSP chain, which drags in blink.cmp.
     event = { "BufReadPre", "BufNewFile" },
     opts = {
       ensure_installed = vim.tbl_keys(servers),
@@ -49,6 +49,7 @@ return {
 
       require("mason-lspconfig").setup(opts)
       vim.lsp.enable(vim.tbl_keys(servers))
+      require("config.languages").setup()
     end,
   },
 }

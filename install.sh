@@ -44,7 +44,6 @@ DRY_RUN=false
 CHECK_ONLY=false
 ASSUME_YES=false
 SKIP_FONT=false
-SKIP_OPTIONAL=false
 SKIP_SYNC=false
 
 OS=""          # macos | linux
@@ -141,7 +140,6 @@ Options:
   --dry-run         Print the commands that would run, but do not run them.
   -y, --yes         Do not prompt for confirmation.
   --skip-font       Do not install the Nerd Font.
-  --skip-optional   Do not install optional tools (delta).
   --no-sync         Do not run the headless Neovim plugin/LSP sync at the end.
   -h, --help        Show this help.
 
@@ -153,7 +151,6 @@ Supported platforms:
 Tools installed from upstream rather than the system package manager, because
 distro versions are frequently too old or absent:
   neovim   when the packaged version is older than 0.12
-  lazygit  when not packaged (absent from Debian bookworm)
   gh       when not packaged (absent from Debian bookworm)
   uv       always, via the official Astral installer
 EOF
@@ -168,7 +165,6 @@ parse_args() {
       --dry-run)       DRY_RUN=true ;;
       -y|--yes)        ASSUME_YES=true ;;
       --skip-font)     SKIP_FONT=true ;;
-      --skip-optional) SKIP_OPTIONAL=true ;;
       --no-sync)       SKIP_SYNC=true ;;
       -h|--help)       usage; exit 0 ;;
       *)               err "Unknown option: $1"; echo; usage; exit 1 ;;
@@ -277,7 +273,7 @@ ensure_local_bin() {
   esac
 
   # Put it on PATH for the rest of this run, otherwise anything installed here
-  # (uv, and lazygit where it is not packaged) is invisible to the steps below
+  # (uv, and gh where it is not packaged) is invisible to the steps below
   # and to the final verification.
   export PATH="$LOCAL_BIN:$PATH"
 
@@ -319,7 +315,7 @@ current_nvim_version() {
 
 github_latest_tag() {
   curl -fsSL "https://api.github.com/repos/$1/releases/latest" 2>/dev/null |
-    sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p' | head -1
+    sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p' | head -1 || true # callers report an empty tag
 }
 
 # ------------------------------------------------------- install: neovim ----
@@ -558,44 +554,6 @@ ensure_fd_symlink() {
   INSTALLED+=("fd (symlink to fdfind)")
 }
 
-# ------------------------------------------------------ install: lazygit ----
-
-install_lazygit_from_release() {
-  local tag version os_name asset url tmp
-  tag="$(github_latest_tag jesseduffield/lazygit)"
-  [[ -n "$tag" ]] || die "Could not determine the latest lazygit release."
-  version="${tag#v}"
-
-  case "$OS" in
-    macos) os_name="Darwin" ;;
-    linux) os_name="Linux" ;;
-  esac
-
-  asset="lazygit_${version}_${os_name}_${ARCH}.tar.gz"
-  url="https://github.com/jesseduffield/lazygit/releases/download/${tag}/${asset}"
-
-  info "Installing lazygit ${tag} from ${asset}"
-  ensure_local_bin
-  tmp="$(mktemp -d)"
-  fetch "$url" "$tmp/lazygit.tar.gz"
-  run tar -xzf "$tmp/lazygit.tar.gz" -C "$tmp" lazygit
-  run install -m 0755 "$tmp/lazygit" "$LOCAL_BIN/lazygit"
-  rm -rf "$tmp"
-  INSTALLED+=("lazygit ${tag} (upstream release)")
-}
-
-ensure_lazygit() {
-  have lazygit && { ok "lazygit"; return 0; }
-  MISSING+=("lazygit")
-  $CHECK_ONLY && { warn "lazygit is not installed"; return 0; }
-
-  # Absent from Debian bookworm, so fall back to the upstream release.
-  if pkg_available lazygit; then
-    pkg_install lazygit && { INSTALLED+=("lazygit"); return 0; }
-  fi
-  install_lazygit_from_release
-}
-
 # ----------------------------------------------------------- install: uv ----
 
 install_gh_from_release() {
@@ -604,10 +562,9 @@ install_gh_from_release() {
   [[ -n "$tag" ]] || die "Could not determine the latest gh release."
   version="${tag#v}"
 
-  # gh names its assets differently from lazygit: "macOS" not "Darwin", Go's
-  # "amd64" not "x86_64", and a .zip rather than a .tar.gz on macOS. All four
-  # combinations were HEAD-checked against the release URL before being written
-  # here -- the naming is not guessable from the lazygit function above.
+  # gh has its own asset names: "macOS", Go's "amd64", and a .zip rather than a
+  # .tar.gz on macOS. All four combinations were HEAD-checked against the release
+  # URL before being written here.
   case "$OS" in
     macos) os_name="macOS" ;;
     linux) os_name="linux" ;;
@@ -641,9 +598,8 @@ install_gh_from_release() {
   INSTALLED+=("gh ${tag} (upstream release)")
 }
 
-# Required, not optional: octo.nvim drives the whole <leader>go namespace through
-# this binary. Debian bookworm does not package it, so the upstream release is
-# the fallback -- same shape as lazygit above.
+# Required: the "GitHub:" actions run this binary. Debian bookworm does not
+# package it, so the upstream release is the fallback.
 ensure_gh() {
   have gh && { ok "gh"; check_gh_auth; return 0; }
   MISSING+=("gh")
@@ -657,11 +613,11 @@ ensure_gh() {
 }
 
 # Installed but signed out is the state that looks like a broken config: every
-# <leader>go key fails at the point of use with a gh error. Say so here instead.
+# GitHub action fails at the point of use with a gh error. Say so here instead.
 check_gh_auth() {
   $CHECK_ONLY && return 0
   gh auth status >/dev/null 2>&1 && return 0
-  warn "gh is not authenticated; run 'gh auth login' to enable <leader>go"
+  warn "gh is not authenticated; run 'gh auth login' to enable the GitHub actions"
 }
 
 ensure_uv() {
@@ -694,7 +650,7 @@ install_hackatime_cli_from_release() {
   [[ -n "$tag" ]] || die "Could not determine the latest wakatime-cli release."
 
   # This project names its assets after Go's GOOS/GOARCH, which is neither what
-  # detect_platform records nor what lazygit publishes.
+  # detect_platform records nor what gh publishes.
   case "$OS" in
     macos) os_name="darwin" ;;
     linux) os_name="linux" ;;
@@ -839,32 +795,6 @@ ensure_nerd_font() {
   warn "Set your terminal font to '${NERD_FONT} Nerd Font' for icons to render."
 }
 
-# ----------------------------------------------------- install: optional ----
-
-ensure_optional() {
-  if $SKIP_OPTIONAL; then
-    SKIPPED+=("delta (--skip-optional)")
-    return 0
-  fi
-
-  # delta: nicer lazygit diffs. Package name differs from the binary name.
-  if have delta; then
-    ok "delta"
-  else
-    $CHECK_ONLY && { MISSING+=("delta (optional)"); warn "delta is not installed (optional)"; }
-    if ! $CHECK_ONLY; then
-      # git-delta everywhere, so there is nothing to branch on. Verified on
-      # Fedora 44, where `dnf info delta` finds nothing and git-delta is 0.19.1.
-      local delta_pkg="git-delta"
-      if pkg_available "$delta_pkg"; then
-        pkg_install "$delta_pkg" && INSTALLED+=("delta")
-      else
-        warn "delta is not packaged here; see https://github.com/dandavison/delta"
-      fi
-    fi
-  fi
-}
-
 # -------------------------------------------------------------- config ----
 
 # Minimal git, needed before the repo can be cloned. The full package pass
@@ -878,6 +808,26 @@ ensure_git_for_bootstrap() {
     dnf)  run $SUDO dnf install -y git ;;
   esac
   have git || $DRY_RUN || die "Could not install git."
+}
+
+# Lazy and npm rewrite their lockfiles, which then block a pull that changes them.
+# Only those two are set aside; any other local change still stops the update.
+update_repo() {
+  local -a pull=(git -C "$CONFIG_DIR" pull --ff-only origin "$REPO_BRANCH")
+  local -a locks=(lazy-lock.json package-lock.json)
+  run "${pull[@]}" >/dev/null 2>&1 && return 0
+  git -C "$CONFIG_DIR" diff --quiet HEAD -- "${locks[@]}" && return 1 # staged or not
+  git -C "$CONFIG_DIR" stash push -q -m "install.sh: local lockfiles" -- "${locks[@]}" || return 1
+  if "${pull[@]}" >/dev/null 2>&1; then
+    warn "Your locally changed lockfiles were replaced; 'git stash list' in $CONFIG_DIR has them."
+    return 0
+  fi
+  # Not 'pop --index': that also replays what else is staged, and fails on it.
+  { git -C "$CONFIG_DIR" restore --source='stash@{0}^2' --staged -- "${locks[@]}" &&
+    git -C "$CONFIG_DIR" restore --source='stash@{0}' --worktree -- "${locks[@]}" &&
+    git -C "$CONFIG_DIR" stash drop -q; } ||
+    warn "Your lockfile changes are in 'git stash list' in $CONFIG_DIR; they could not be put back."
+  return 1
 }
 
 # Put the configuration at CONFIG_DIR, cloning it when we were piped from curl.
@@ -896,8 +846,7 @@ bootstrap_repo() {
     ok "config already present at $CONFIG_DIR"
     if ! $CHECK_ONLY; then
       info "Updating to the latest $REPO_BRANCH"
-      run git -C "$CONFIG_DIR" pull --ff-only origin "$REPO_BRANCH" >/dev/null 2>&1 ||
-        warn "Could not fast-forward $CONFIG_DIR; leaving your local state alone."
+      update_repo || warn "Could not fast-forward $CONFIG_DIR; leaving your local state alone."
     fi
     return 0
   fi
@@ -973,7 +922,7 @@ ensure_treesitter_cli() {
 
   have npm || { warn "npm is unavailable; treesitter parsers cannot be compiled."; return 0; }
   info "Installing the tree-sitter CLI via npm"
-  run npm --prefix "$REPO_DIR" install --no-audit --no-fund
+  run npm --prefix "$REPO_DIR" ci --no-audit --no-fund # `install` would edit package-lock.json
   INSTALLED+=("tree-sitter CLI")
 }
 
@@ -987,9 +936,9 @@ sync_neovim() {
   # `restore` installs the exact commits pinned in lazy-lock.json, which is
   # committed precisely so a fresh machine reproduces a known-good plugin set.
   # `sync` would update everything and rewrite the lockfile instead.
-  local lazy_cmd="+Lazy! restore" lazy_passes=2 lock_before=""
+  local lazy_cmd="+Lazy! restore" lazy_passes=2 lock=""
   if [[ -f "$REPO_DIR/lazy-lock.json" ]]; then
-    lock_before="$(cksum < "$REPO_DIR/lazy-lock.json")"
+    lock="$(< "$REPO_DIR/lazy-lock.json")"
   else
     lazy_cmd="+Lazy! install"
     lazy_passes=1
@@ -1002,23 +951,28 @@ sync_neovim() {
     return 0
   fi
 
+  # Stop treesitter.lua from starting its own background install, which the end of
+  # each run below would cut short; the parser step drives it synchronously instead.
+  export NVIM_PARSERS_MANAGED=1
+
   local lazy_out pass
   for ((pass = 1; pass <= lazy_passes; pass++)); do
+    # Installing a missing plugin makes Lazy rewrite the lockfile with whatever
+    # is checked out. Undo that, or the second pass restores the old commits.
+    [[ -n "$lock" ]] && printf '%s\n' "$lock" > "$REPO_DIR/lazy-lock.json"
     if ! lazy_out="$(nvim --headless "$lazy_cmd" +qa 2>&1)"; then
+      [[ -n "$lock" ]] && printf '%s\n' "$lock" > "$REPO_DIR/lazy-lock.json"
       [[ -n "$lazy_out" ]] && printf '%s\n' "$lazy_out"
       die "Lazy synchronization failed on pass $pass."
     fi
     [[ -n "$lazy_out" ]] && printf '%s\n' "$lazy_out" | grep -viE '^\s*$' || true
   done
 
-  if [[ -n "$lock_before" && "$lock_before" != "$(cksum < "$REPO_DIR/lazy-lock.json")" ]]; then
-    die "Lazy synchronization changed $REPO_DIR/lazy-lock.json; refusing to record plugin drift."
+  if [[ -n "$lock" && "$lock" != "$(< "$REPO_DIR/lazy-lock.json")" ]]; then
+    printf '%s\n' "$lock" > "$REPO_DIR/lazy-lock.json"
+    die "Some plugins could not be moved to the commits in $REPO_DIR/lazy-lock.json. The file is unchanged; run the installer again."
   fi
   ok "plugins installed"
-
-  # Stop treesitter.lua kicking off its own asynchronous install in this same
-  # instance; the call below drives it synchronously instead.
-  export NVIM_PARSERS_MANAGED=1
 
   # `installed` counts only the parsers config.parsers asks for -- never a bare
   # get_installed() total, which also counts dependencies (`xml` pulls in `dtd`)
@@ -1031,11 +985,11 @@ sync_neovim() {
       -- three of them and still reports success upstream -- a different set
       -- every run (vimdoc; dockerfile+sql; dockerfile+python; css+git_config+
       -- html across four clean runs). A second pass installs just the
-      -- shortfall and takes seconds; measured 24/26 -> 26/26 in 6.3s.
+      -- shortfall and takes seconds; measured 24/26 -> 26/26 in 6.3s. It always
+      -- runs, as the shortfall can be a language outside the wanted list.
       local out
       for _ = 1, 2 do
         out = { require("config.parsers").ensure({ timeout_ms = 900000 }) }
-        if #(out[4] or {}) == 0 then break end
       end
       return out
     end)
@@ -1073,7 +1027,7 @@ sync_neovim() {
     die "Treesitter returned an invalid result: $parser_out"
   fi
 
-  # The LSP stack is lazy-loaded on BufReadPre so the dashboard stays fast,
+  # The LSP stack is lazy-loaded on BufReadPre so opening a folder stays fast,
   # which means a headless run with no file never loads it and Mason installs
   # nothing. Load it explicitly here, otherwise the first real edit silently
   # spends minutes downloading language servers.
@@ -1176,7 +1130,7 @@ verify() {
   step "Verification"
   local failed=0
 
-  local -a required=(nvim git curl rg node npm python3 uv lazygit gh wakatime-cli)
+  local -a required=(nvim git curl rg node npm python3 uv gh wakatime-cli)
   local cmd
   for cmd in "${required[@]}"; do
     if have "$cmd"; then
@@ -1292,12 +1246,10 @@ main() {
   ensure_neovim
 
   step "Tools"
-  ensure_lazygit
   ensure_gh
   ensure_uv
   ensure_hackatime_cli
   ensure_hackatime_config
-  ensure_optional
 
   step "Fonts"
   ensure_nerd_font

@@ -32,6 +32,8 @@ M.parsers = {
   "scss",
   "sql",
   "toml",
+  "tsx",
+  "typescript",
   "vim",
   "vimdoc",
   "xml",
@@ -59,6 +61,8 @@ M.filetypes = {
   "sh",
   "sql",
   "toml",
+  "typescript",
+  "typescriptreact",
   "vim",
   "vimdoc",
   "xml",
@@ -97,7 +101,70 @@ local function default_max_jobs()
   return math.min(memory_jobs, vim.uv.available_parallelism(), 4)
 end
 
---- Install any parser that is not already on disk.
+---@param dir "parser"|"parser-info"|"queries"
+---@param lang string
+---@param extension string
+---@return string path of an installed parser's file in one of nvim-treesitter's folders
+local function installed_file(dir, lang, extension)
+  return vim.fs.joinpath(require("nvim-treesitter.config").get_install_dir(dir), lang .. extension)
+end
+
+-- Written over the revision of a parser that was removed for being outdated, so
+-- that one outside M.parsers is still remembered when its rebuild fails.
+local OUTDATED = "outdated"
+
+---@return table<string, string> revisions the parsers on disk were built from
+local function built_revisions()
+  local revisions = {}
+  local dir = require("nvim-treesitter.config").get_install_dir("parser-info")
+  for file in vim.fs.dir(dir) do
+    local lang = file:match("^(.+)%.revision$")
+    if lang then
+      revisions[lang] = vim.trim(vim.fn.readblob(vim.fs.joinpath(dir, file)))
+    end
+  end
+  return revisions
+end
+
+--- Remove parsers built for an older nvim-treesitter. Its queries are linked from the
+--- plugin and so are always current; an old parser rejects them with "Impossible
+--- pattern", and on Neovim 0.13 that breaks the command line. Without the pair, Neovim
+--- uses its own parser and queries, or no highlighting, until the rebuild is done.
+---@return string[] removed or still to rebuild, from any language
+function M.remove_outdated()
+  local pinned = require("nvim-treesitter.parsers")
+  local built = built_revisions()
+  local outdated = {}
+  for _, lang in ipairs(require("nvim-treesitter").get_installed("parsers")) do
+    local info = pinned[lang] and pinned[lang].install_info
+    if info and info.revision and info.revision ~= built[lang] then
+      vim.fn.writefile({ OUTDATED }, installed_file("parser-info", lang, ".revision"))
+      vim.fn.delete(installed_file("queries", lang, ""), "rf") -- a link goes, its target stays
+      vim.fn.delete(installed_file("parser", lang, ".so"))
+      built[lang] = OUTDATED
+    end
+  end
+  for lang, revision in pairs(built) do
+    if revision == OUTDATED and pinned[lang] then
+      outdated[#outdated + 1] = lang
+    end
+  end
+  return outdated
+end
+
+-- Files opened while their parser was missing have no highlighting yet.
+---@param langs string[] the parsers just built, also those outside M.parsers
+local function highlight_open_files(langs)
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    local lang = vim.treesitter.language.get_lang(vim.bo[buf].filetype)
+    local wanted = vim.api.nvim_buf_is_loaded(buf) and vim.list_contains(langs, lang)
+    if wanted and not vim.treesitter.highlighter.active[buf] then
+      pcall(vim.treesitter.start, buf)
+    end
+  end
+end
+
+--- Install the parsers that are missing, and rebuild outdated ones.
 ---@param opts? { timeout_ms?: integer, max_jobs?: integer } when timeout_ms is set, block until done
 ---@return integer installed, integer wanted, string|nil error, string[] missing
 function M.ensure(opts)
@@ -121,17 +188,30 @@ function M.ensure(opts)
     return vim.tbl_filter(function(name) return not installed[name] end, M.parsers)
   end
 
+  -- Includes languages installed on demand, which are not in M.parsers.
+  local pending = M.remove_outdated()
+
+  -- `missing` also names on-demand parsers that were not rebuilt; the counts leave them out.
   local function report(err)
     local missing = missing_parsers()
-    return #M.parsers - #missing, #M.parsers, err, missing
+    local count = #M.parsers - #missing
+    local installed = nts.get_installed("parsers")
+    for _, name in ipairs(pending) do
+      if not vim.list_contains(installed, name) and not vim.list_contains(missing, name) then
+        missing[#missing + 1] = name
+      end
+    end
+    return count, #M.parsers, err, missing
   end
 
-  if #missing_parsers() == 0 then
+  vim.list_extend(pending, missing_parsers())
+  pending = vim.list.unique(pending)
+  if #pending == 0 then
     return report(nil)
   end
 
   if not ensure_cli() then
-    return report(("tree-sitter CLI not found; run `npm install` in %s"):format(vim.fn.stdpath("config")))
+    return report(("tree-sitter CLI not found; run `npm ci` in %s"):format(vim.fn.stdpath("config")))
   end
 
   local max_jobs = opts.max_jobs or default_max_jobs()
@@ -146,15 +226,37 @@ function M.ensure(opts)
   -- for the whole budget, and a retry loop with stall detection measured
   -- *worse*, 3/26, because it cuts into compiles that were still progressing.
   -- So report the shortfall honestly; install.sh calls ensure() twice, which is
-  -- what actually gets all 26 in place.
+  -- what actually gets all of them in place.
   local done, err = pcall(function()
-    local handle = nts.install(missing_parsers(), { max_jobs = max_jobs })
+    local handle = nts.install(pending, { max_jobs = max_jobs })
     if opts.timeout_ms and handle and handle.wait then
       handle:wait(opts.timeout_ms)
+    elseif handle and handle.await then
+      handle:await(vim.schedule_wrap(function() highlight_open_files(pending) end))
     end
   end)
 
   return report((not done) and tostring(err) or nil)
+end
+
+--- Install the parser for a language outside the list above.
+---@param filetype string
+---@param on_done fun()
+---@return boolean started false when it is already there, or none exists
+function M.add(filetype, on_done)
+  local config = require("nvim-treesitter.config")
+  local lang = vim.treesitter.language.get_lang(filetype)
+
+  if
+    not vim.list_contains(config.get_available(), lang)
+    or vim.list_contains(config.get_installed("parsers"), lang)
+    or not ensure_cli()
+  then
+    return false
+  end
+
+  require("nvim-treesitter").install({ lang }):await(vim.schedule_wrap(on_done))
+  return true
 end
 
 return M

@@ -68,30 +68,8 @@ function M.on_attach(client, bufnr)
   -- Documentation
   map("n", "K", vim.lsp.buf.hover, "Hover documentation", methods.textDocument_hover)
   map("n", "gK", vim.lsp.buf.signature_help, "Signature help", methods.textDocument_signatureHelp)
-  map("i", "<C-k>", vim.lsp.buf.signature_help, "Signature help", methods.textDocument_signatureHelp)
 
-  -- Code actions and refactoring
-  map({ "n", "v" }, "<leader>ca", vim.lsp.buf.code_action, "Code action", methods.textDocument_codeAction)
-  map("n", "<leader>cr", vim.lsp.buf.rename, "Rename symbol", methods.textDocument_rename)
-  map("n", "<leader>cR", function() require("snacks").rename.rename_file() end, "Rename file")
-
-  -- Symbols
-  map(
-    "n",
-    "<leader>cs",
-    pick("lsp_symbols", vim.lsp.buf.document_symbol),
-    "Document symbols",
-    methods.textDocument_documentSymbol
-  )
-  map(
-    "n",
-    "<leader>cS",
-    pick("lsp_workspace_symbols", vim.lsp.buf.workspace_symbol),
-    "Workspace symbols",
-    methods.workspace_symbol
-  )
-
-  -- Inlay hints, on by default like JetBrains. Toggle with <leader>uh.
+  -- Inlay hints, on by default like JetBrains.
   if client and client:supports_method(methods.textDocument_inlayHint) then
     vim.lsp.inlay_hint.enable(true, { bufnr = bufnr })
   end

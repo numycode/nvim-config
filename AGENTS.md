@@ -44,15 +44,20 @@ OpenCode-specific execution rules:
 
 ## What this is
 
-A hand-rolled Neovim IDE configuration — no distro base. lazy.nvim plus ~35 curated plugins,
-built for **Python** and **JavaScript**. The owner comes from JetBrains, so the bar is
+A hand-rolled Neovim IDE configuration, no distro base: lazy.nvim plus ~50 curated plugins, built
+for **Python**, **TypeScript** and **JavaScript**. The owner comes from JetBrains, so the bar is
 "an IDE's features are present and discoverable", not "a minimal vim setup".
 
-**TypeScript is deliberately not configured.** `ts_ls` is restricted to `javascript` and
-`javascriptreact` filetypes. Do not add TypeScript support without being asked.
+Rewritten 2026-12 at the owner's request ("rewrite and make my nvim config an ide"). Their choices,
+which supersede older text in this file:
 
-Also deliberately absent, by the owner's explicit decision: **DAP/debugging**, **test runners**
-(neotest), and **AI plugins**. Do not add them unprompted.
+- **JetBrains shortcuts, by OS**: the Windows/Linux keymap on Linux, the macOS one on a Mac with
+  Option standing in for Command. **There are no Space menus**; do not add leader mappings.
+- **New UI Dark** colors, plus a debugger, a test runner, run configurations and TypeScript, all of
+  which used to be deliberately absent.
+- **Works with every language, like VS Code**: anything outside `servers.lua` installs on demand
+  through `lua/config/languages.lua`.
+- **No AI plugins.** Do not add them unprompted.
 
 ## Hard requirements
 
@@ -70,21 +75,32 @@ treesitter is the binding constraint.
 
 ```
 install.sh              cross-platform installer; also curl-able (clones the repo itself)
-init.lua                leader keys, config.* requires, lazy.nvim bootstrap
+init.lua                config.* requires, lazy.nvim bootstrap
+colors/jetbrains-dark.lua  New UI Dark, painted through tokyonight
 lua/config/
   options.lua           vim.opt, folding, diagnostics presentation, provider disabling
-  keymaps.lua           plugin-independent keymaps only
-  autocmds.lua          yank highlight, cursor restore, LspAttach, mkdir-on-write,
-                        dressing neogit's commit editor
-  git.lua               <leader>gc staged-gate + commit editor buttons + <leader>g? sheet
+  actions.lua           EVERY IDE command and shortcut; also drives the palette, buttons, menu
+  languages.lua         every language not in servers.lua: offer, install, enable
+  run.lua               run configurations: what Run, Debug and Stop do
+  look.lua              transparency, pill shapes and colors, animations, message area
+  tabs.lua              the tab bar
+  dialog.lua            yes/no questions; replaces vim.fn.confirm
+  keymaps.lua           Vim-style motions and small fixes only
+  autocmds.lua          yank highlight, cursor restore, LspAttach, mkdir-on-write
+  git.lua               the whole git flow: Commit window, push, pull, branches, conflicts
+  files.lua             new/rename/copy/delete, explorer buttons and menu, the terminal
+  help.lua              the `?` box of shortcuts
+  pointer.lua           the shape of the mouse pointer, sent as OSC 22
+  browser.lua           wraps vim.ui.open: iTerm2's built-in browser or the default one
   lsp.lua               capabilities() + on_attach() (buffer-local LSP keymaps)
   servers.lua           LSP servers + settings          <- also read by install.sh
   parsers.lua           treesitter parsers + ensure()   <- also read by install.sh
   tools.lua             Mason formatters/linters        <- also read by install.sh
   python.lua            venv auto-detection, :UvSync / :UvAdd / :UvRun / :RuffCheck
-  preview.lua           live-preview state shared by the Live button and <leader>p
-  folder.lua            dashboard "Open folder": native dialog, :cd, session or explorer
+  preview.lua           live-preview state shared by the Live button and the Preview actions
+  folder.lua            opens the folder at startup; "Open folder": native dialog, :cd, session or explorer
 lua/plugins/            one file per concern; lazy.nvim specs
+tests/ide.lua           self-check for actions.lua and run.lua
 ```
 
 ### The three shared modules
@@ -97,6 +113,47 @@ installer will not know about it.
 ## Things that will bite you
 
 These were all found the hard way. Do not undo them.
+
+Entries written before the 2026-12 rewrite name Space shortcuts (`<leader>gc`, `<leader>po`, ...)
+that no longer exist. The behavior they describe still applies; the same command is now an action
+in `lua/config/actions.lua` ("Git: Commit", "Preview: Toggle live preview").
+
+**Modified function keys arrive as higher function keys.** Under `TERM=xterm-256color` Shift+F10 is
+delivered as `<F22>`, Ctrl+F8 as `<F32>`, Ctrl+Shift+F10 as `<F46>` and Alt+F12 as `<F60>`: Shift
+adds 12, Ctrl 24, Ctrl+Shift 36, Alt 48, Alt+Shift 60, up to F63. A terminal using the kitty
+protocol sends the literal chord instead, so `actions.terminal_key()` maps both.
+
+**`<C-M-m>` is `<M-CR>`.** Mapping Extract function to Ctrl+Alt+M, as JetBrains does, silently
+replaces Alt+Enter. It lives on Ctrl+Alt+F. `tests/ide.lua` compares keycodes to catch this kind
+of clash.
+
+**A mapped Ctrl-C still interrupts, and the interrupt discards fed keys.** A Copy action built on
+`nvim_feedkeys` copied nothing when a real 0x03 byte arrived; `normal! "+y` works.
+
+**A snacks picker query of the form `word:` is a field search.** Opening the action palette with
+the query `Git: ` filtered on a field called Git and matched everything. `actions.palette(category)`
+filters the items instead. It is a live picker, so that it can show only `actions.common` until
+something is typed.
+
+**refactoring.nvim needs `lewis6991/async.nvim`, which it does not declare**, and its old
+`.refactor()` entry point is gone at the pinned commit. Without the dependency every refactoring
+failed on require.
+
+**A Lua coroutine of your own around neotest hangs it.** A probe that called `neotest.run.run()`
+from inside `coroutine.wrap` never returned and froze the editor; the same action from the keyboard
+debugged the test normally. Drive neotest with `nvim_input`.
+
+**Debugging a Vitest test is slow to stop.** Vitest runs tests in a forked worker, so the breakpoint
+belongs to the third js-debug session. Measured at up to ten seconds in a small container; a probe
+that waited less looked like a broken adapter.
+
+**Conform's `["_"]` entry blocks formatting through the language server.** `trim_whitespace` counts
+as a formatter, so `lsp_format = "fallback"` never falls back. The entry carries
+`lsp_format = "prefer"`, and the fallback default lives in `default_format_opts`, because an option
+passed in the `format()` call would override it.
+
+**"cannot read package.json" is upstream noise** from neotest-vitest, printed for JavaScript tests when
+the working directory itself has no package.json.
 
 **LSP is lazy-loaded on `BufReadPre`.** This keeps bare `nvim` at ~96ms. The consequence:
 a headless run with no file open never loads `mason-lspconfig`, so Mason installs nothing.
@@ -111,6 +168,16 @@ the refresh completes will exit immediately having installed nothing. Always ref
 itself is installed or updated, so adding a parser to `parsers.lua` would never fetch it.
 Installation lives in `config.parsers.ensure()`, called async from `treesitter.lua` at startup
 and synchronously by `install.sh`.
+
+**An outdated parser is worse than a missing one.** nvim-treesitter's queries are linked from the
+plugin, so they change the moment the plugin does, while the compiled parser stays. On 0.13 the old
+`vim` parser then failed every `:` with "Impossible pattern: name: (command_name) @_name", because
+the message area highlights the command line. `remove_outdated()` compares each `parser-info/*.revision`
+with the plugin's pin and deletes parser and queries together, *before* the rebuild, so Neovim falls
+back to its bundled pair meanwhile, also offline. The revision file then reads `outdated`, which is
+how a language outside `M.parsers` is still rebuilt later. Measured 2026-12-28 on 0.13.0, from the
+parsers of 4916d659 to 8ba77e79: `:` failed before, and worked during and after the rebuild and with
+no tree-sitter CLI. After updating the plugin inside a running Neovim, restart it.
 
 **`vim.treesitter.language.add()` is not proof a parser works.** It returns true without a
 usable parser. Verify with `vim.treesitter.start()`, `get_installed("parsers")`, or
@@ -163,51 +230,65 @@ which need basedpyright.
 
 **`mason-lspconfig` has `automatic_enable = false`.** It otherwise attaches every server
 installed in Mason, so removing one from `servers.lua` would not stop it running. Servers are
-enabled explicitly via `vim.lsp.enable()`.
+enabled explicitly via `vim.lsp.enable()`. The exception is `languages.lua`: for a filetype that no
+server in `servers.lua` covers, whatever Mason has installed is enabled, so installing a language
+needs no list to be kept.
 
-**`showtabline` belongs to us, not to bufferline.** `auto_toggle_bufferline = false` is set in
-`ui.lua` because bufferline's `toggle_bufferline()` runs on *every* tabline redraw and re-pins
-the option, silently reverting anything an autocmd set. That is what defeats the obvious way to
-keep tabs off the snacks dashboard — the autocmd fires, then the next redraw undoes it. With
-auto-toggling off, the `bufferline-dashboard` autocmds own the value outright.
+**The tab bar is ours (`tabs.lua`), drawn by `'tabline'` on every redraw.** It must not start a
+process or change a buffer. The project button comes first and is padded to the explorer's width, so
+that it does not move from under the pointer that just opened the explorer. Click labels only reach
+global functions, hence `_G.NvimTabs` and `_G.NvimIde.click`.
 
-**bufferline renders `offsets` *before* `custom_areas`** (`bufferline/ui.lua`, the `utils.join`
-at the end of `M.tabline`). The tabline's project button therefore cannot use an offset for the
-explorer sidebar: it would be shoved 41 columns right the moment the sidebar opened, out from
-under the pointer that just clicked it. The custom area does the offset's job instead — button,
-padding to the sidebar width, then a `│` on the split column.
+**`look.lua` paints after every color scheme.** Its `ColorScheme` autocmd clears the flat backgrounds
+and derives the pill groups (`PillSoft`, `PillActive`, one per mode) from the loaded scheme. Add a
+color there, from an existing group, and all schemes get it. lualine can ask for its theme before
+that autocmd has run (`OptionSet background` fires mid-load), so its theme function needs a fallback.
+lualine wants colors as `"#rrggbb"`; a number makes `setup()` fail and the status bar vanish without
+an error.
 
-**`<leader>e` cannot close the explorer from inside it.** The mapping and the tabline button
-share `_G.NvimTabline.toggle_explorer`, but once the sidebar has focus the picker's input is in
-insert mode and swallows the keys — `<Space>e` types a space there. Toggle from the editor
-window, use `q` inside the sidebar, or click the button, which works from anywhere.
+**A rounded cap is two groups.** The half circle is drawn in the pill's fill color on the bar's
+background (`Pill…Cap`), the text on the fill (`Pill…`). Use `look.pill()`; it also handles plain mode.
 
-**Only `custom_areas` can hold a clickable label.** Their text is concatenated into the tabline
-verbatim and measured with `nvim_eval_statusline`, so `%@v:lua.Fn@…%X` survives and is sized
-correctly. An `offsets` entry cannot: `get_section_text` measures with `nvim_strwidth`, which
-counts the `%` escapes as visible characters and corrupts the layout. Click labels also only
-reach global functions, hence `_G.NvimTabline`.
+**The command line is Neovim's `vim._core.ui2`, which is experimental**, placed by tiny-cmdline. The
+0.12 and 0.13 options differ (`target` against `targets.default`), so both are set. noice.nvim was
+rejected: with ui2 it draws two command lines, and that issue was closed as not planned.
 
-**git-conflict's `:GitConflictChoose*` and `:GitConflict{Next,Prev}Conflict` commands are
-broken upstream.** `set_commands()` creates them with a `<Plug>` *string* as the body
-(`git-conflict.lua:503-511`), and Vim executes a string body as an Ex command line, so every
-one of them fails with `E492: Not an editor command: <80><fd>S(git-conflict-ours)`. Map
-`<Plug>(git-conflict-ours|theirs|both|none|next-conflict|prev-conflict)` directly, with
-`remap = true`. Only `:GitConflictListQf` and `:GitConflictRefresh` take function bodies and
-actually work.
+**`vim.fn.confirm` is replaced by `dialog.lua`**, for plugins too. It blocks on `getcharstr()`, so a
+probe must send its key from a timer started before the call. Neovim's own questions (`:q` with
+unsaved changes) do not go through it.
 
-**git-conflict's `disable_diagnostics` must stay `false` on Neovim 0.12.** It is implemented
-with `vim.diagnostic.disable()` (`git-conflict.lua:655`), which 0.12 removed — the symbol is
-`nil`, so enabling the option throws inside the plugin's own `GitConflictDetected` handler.
-`git.lua` does the same job from its own autocmd with `vim.diagnostic.enable(false, {bufnr})`.
+**The interface is kept small on purpose**, for people new to Vim.
+A new command goes in the action table, not on the status bar, in `actions.common` or in `help.lua`.
 
-**git-conflict detection runs from a decoration provider, so `--headless` never fires it.**
-`on_win` → `process(bufnr)` only runs when a window is actually drawn. Headless, the
-`GitConflictDetected` event never fires: no highlights, no buffer-local maps, no diagnostic
-change — while `:GitConflictListQf` still works, because it shells out to git independently.
-That combination looks exactly like "my autocmd is broken". Test conflicts under
-`script -q /dev/null`. The event also carries **no payload** — `nvim_exec_autocmds("User",
-{pattern = ...})` and nothing else — so take the buffer from `nvim_get_current_buf()`.
+**snacks' `minimal` style blanks the `winbar` a layout asks for**, and picker keys hide ours. So
+`files.add_bar()` sets the explorer's buttons once it is shown, and `snacks.lua` turns off the
+explorer's own Ctrl-K, Ctrl-T and `?`. Upstream's explorer rename also overwrites an existing
+file without asking, hence `files.lua`.
+
+**Mouse movement is dropped in `vim.on_key`** (`pointer.lua`), not mapped. A mapped `<MouseMove>`
+is a key like any other and would end a half-typed shortcut. iTerm2 takes X11 names for the shapes
+and the other terminals CSS names.
+
+**`silent! wall` can hang on a read-only file**: with `'confirm'` it asks a question that `silent!`
+hides. Use `files.save_all()`, which also reports what could not be saved.
+
+**Git goes through `config/git.lua` and nothing else.** gitsigns draws the gutter; the Commit window
+and its side-by-side diff are ours, and commit exactly the ticked files with `git commit --only`,
+leaving the index alone. Two cases commit the index plus the ticked edits instead: a merge, which git
+only takes whole, and a file removed with `git rm --cached` that is still on disk, which `--only`
+would add back. Anything that runs after a git
+command keeps the `Repo` it started with, since the user may have changed folders meanwhile. Read
+file names with `-z`, as git quotes `café.txt` otherwise, and pass them after `--literal-pathspecs`,
+as `[id].tsx` is a pattern otherwise. Every operation is a plain `git` command run by
+`Repo:run`, which fires `User GitChanged` afterwards for the status bar. Neogit, lazygit, Diffview,
+git-conflict and Octo were removed on purpose: they overlapped, and each had its own single-letter
+keys. Do not add another git UI; add a row to a menu. Anything that can lose work asks first, with
+Cancel as the default.
+
+**gitsigns errors when a file's folder disappears just after the file is opened**, so `conflicts()` looks for markers on disk before opening anything.
+
+**Do not trim the start of git's output.** `for-each-ref` with `%(HEAD)` and `status --porcelain` both
+begin lines with a blank column. `vim.trim` ate it and the newest branch vanished from the list.
 
 **A lualine component runs on every redraw — including its `cond`.** A synchronous
 `vim.fn.system` there is not a micro-optimisation question: measured on this machine, one
@@ -215,7 +296,7 @@ That combination looks exactly like "my autocmd is broken". Test conflicts under
 render the entire bare statusline 1000 times from cache. So the `gitbar` table in `ui.lua`
 holds *both* the ahead/behind string and the `in_repo` flag that gates the Git button, and
 both components only read it; the two `vim.system` calls happen on
-`FocusGained`/`BufWritePost`/`DirChanged`/`User Neogit*`. Note `in_repo` needs its own
+`FocusGained`/`BufWritePost`/`DirChanged`/`User GitChanged`. Note `in_repo` needs its own
 `git rev-parse --is-inside-work-tree` — `rev-list` also fails inside a good repo whose branch
 has no upstream, so reusing it would hide the button in any repo you have not pushed yet.
 
@@ -223,7 +304,7 @@ Prove the render path by shadowing `vim.system`, rendering 1000 times and assert
 counter is still `0` — not by eyeballing latency. And A/B any component you add: bare-nvim
 render timings here range over 5-10µs run to run, so a single pair of numbers a few µs apart
 proves nothing. Measure with a file open only if you compare against a file-open baseline —
-the wakatime, LSP and devicons components dominate that number (~130µs) and will swamp yours.
+the diagnostics and devicons components dominate that number (~130µs) and will swamp yours.
 
 For scale, the Live button costs, against a stashed baseline: **0 spawns** over 1000 renders;
 ~135µs → ~145µs per render on a buffer where it is *shown*, and nothing resolvable on one where
@@ -323,7 +404,7 @@ compound, both measured on Fedora x86_64:
 `livepreview.serverObj` and drop the augroup, which is what lets the next start succeed. Clearing
 `serverObj` also defuses the plugin's own `VimLeavePre` handler, which bails out early when it is
 nil instead of throwing on the way out (that throw is what leaves a hit-enter prompt on quit).
-Keep `<leader>po`/`<leader>px` pointed at `config.preview`, not at the raw commands.
+Keep the Preview actions pointed at `config.preview`, not at the raw commands.
 
 Verified by controlled A/B, not by reading: with the deletion, `close` fails and the restart
 fails; in the identical run *without* it, both succeed. And recovery is proven from the wire —
@@ -395,57 +476,9 @@ truncation marker. A statusline assertion needs a pty of a size you chose. `pty.
 `TIOCSWINSZ` ioctl gives one in about twenty lines of Python; at 200 columns the same probe
 found the button at column 132 and the round trip asserted cleanly.
 
-**`neogit.action("commit", "commit")` does not work.** The documented
-`neogit.action(popup, action)` API synthesises a stub popup (`close`, `state.env`,
-`get_arguments`), and that is enough for `push`/`to_pushremote` and `pull`/`from_pushremote` --
-both verified end to end here by watching the remote and local SHAs move. It is **not** enough
-for `do_commit`: calling it blocks the event loop and opens no editor, and no commit happens.
-`:Neogit commit` followed by `c` opens `gitcommit` + `NeogitDiffView` in the identical harness,
-which is the controlled comparison that rules out a test artifact. So `<leader>gc` goes through
-the popup on purpose. Do not "simplify" it back to `action()`.
-
-**Nor back to `a.void`.** The obvious next theory — that the missing piece is the coroutine
-context, since `neogit.action` runs the action from `dispatch_refresh`'s *callback* (no coroutine
-on the stack) while the popup wraps it in `a.void` (`popup/init.lua:376`), and every git call
-outside an async context silently degrades to a blocking spawn-and-wait
-(`runner.lua:145-171`) — is **wrong, and measured worse**. Calling
-`require("neogit.lib.async").void(function() require("neogit.popups.commit.actions").commit(stub) end)()`
-hangs Neovim outright: the probe wrote its first line and nothing after, the editor never opened,
-no commit was made, and the process had to be killed. The explanation is consistent; the fix is
-not. `config.git.open_commit_editor()` still runs `:Neogit commit`.
-
-**What *does* remove the extra keystroke is pressing `c` for the user.** The commit popup is a
-real buffer with a published filetype and name (`NeogitPopup` / `NeogitCommitPopup`,
-`lib/popup/init.lua:418-421`), so a one-shot `BufWinEnter` autocmd can feed `c` into it —
-scheduled, because the popup closes itself on `WinLeave` (`popup/init.lua:426`). That depends on
-two strings rather than on neogit's async internals. Measured: `<leader>gc` lands directly in the
-message box. The autocmd must be disarmed on a timer too, or a popup that never appears leaves a
-stray `c` waiting for the next buffer.
-
-**Neogit's commit editor `q` commits, and its prompt does not say so.** `q` is Close
-(`editor/init.lua:192-206`); on a modified buffer it asks `"Save changes?"` through
-`vim.fn.confirm(msg, "&Yes\n&No", 1)` — **default Yes** — and Yes makes the commit. Measured on
-this config before the fix: `q` then `<CR>` took a scratch repo from 1 commit to 2. `<leader>q`
-did *not* commit (1 → 1); it fails with E37 instead, because the buffer is modified. Both are now
-overridden buffer-locally by `config.git.cancel()`, a three-way confirm defaulting to *Keep
-editing*. All three branches verified: `C` → 2, `D` → 1, `<CR>` → 1.
-
-Note when driving this in a test: **`nvim_input("<C-c>…")` cannot submit** — CTRL-C clears the
-typeahead, so the second `<C-c>` never arrives and the run looks like "submit is broken". Use
-`nvim_feedkeys(vim.keycode(...), "m", false)`. And `vim.fn.confirm` answers to the **accelerator
-letter**, not a digit: feeding `1<CR>` selects nothing and the prompt sits there.
-
-**Two submit keys are bound, and the editor's own help block names them at random.** Neogit
-resolves a mapping table's key through `util.tbl_wrap` (`lib/buffer.lua:794`), so
-`commit_editor = { ["<c-s>"] = "Submit" }` adds `<C-s>` *alongside* `<c-c><c-c>` — both verified
-to commit. But the injected `# Commands:` block prints `mapping[name][1]`
-(`editor/init.lua:110-113`), and that list's order is `pairs()` order over a merged table:
-measured across 5 headless runs it printed `<c-s>` twice and `<c-c><c-c>` three times. The `#`
-block is therefore not a place to advertise anything. The winbar is.
-
 **Winbar click labels work.** `%@v:lua.Fn@…%X` in `vim.wo[win][0].winbar` is clickable, not just
 in the tabline: `nvim_input_mouse("left", "press", "", 0, row, col)` at the button's column
-committed, with `row` from `nvim_win_get_position(win)` (measured `{1, 0}` — row 0 is bufferline's
+committed, with `row` from `nvim_win_get_position(win)` (measured `{1, 0}` — row 0 is the
 tabline). `nvim_eval_statusline(wb, { winid = win, use_winbar = true })` reports the resolved
 `.str` and a correct `.width` (96 for the commit bar), which is how to prove one is present
 without a screenshot.
@@ -487,16 +520,8 @@ with a real filename, so dropbar's `enable` passed it and set
 `enable` is not enough to rely on — dropbar also attaches on `BufEnter` and `FileType`, so the
 race is not one to win by registration order. `ui.lua` excludes the filetype by name instead.
 
-**The dashboard's `preset.keys` replaces upstream's list wholesale, and this config's copy had
-lost every icon.** Seven of the eight entries carried `icon = " "` — one ASCII space, no glyph,
-measured as 10 bytes per field against 14 for the one real one (Lazy's `󰒲`, U+F04B2), and blank
-in the original commit. Upstream ships glyphs (`snacks/dashboard.lua:94-101`); they were dropped
-when the block was copied. Restored 2026-07-30 to U+F002, F15B, F022, F0C5, F423, E348, F426, and
-`Open folder` uses U+F024B, the same folder glyph as the tabline's Files button.
-
 Check icons by **codepoint**, never by eye: in a terminal without the Nerd Font a PUA glyph and a
-space look identical, which is how seven blanks survived. Read the rendered dashboard buffer back
-and assert every row is the same width — measured 130 for all nine after the fix.
+space look identical, which is how seven blank ones once survived.
 
 **A chooser table needs its desktop preference and its fallback order kept apart.**
 `config.folder`'s `DIALOGS` is scanned twice: first for an entry whose `desktop` matches
@@ -504,13 +529,12 @@ and assert every row is the same width — measured 130 for all nine after the f
 *fallback* order, and the generic GTK zenity has to come first. Measured on the first run of that
 table with kdialog leading: `XDG_CURRENT_DESKTOP=GNOME` still selected `kdialog`.
 
-**persistence.nvim is not loaded on the dashboard, and requiring it is what loads it.** It is
-`event = "BufReadPre"`, so on a bare start screen `Config.options.dir` is empty and `current()`
+**persistence.nvim is not loaded before the first file, and requiring it is what loads it.** It is
+`event = "BufReadPre"`, so in a fresh `nvim` `Config.options.dir` is empty and `current()`
 cannot resolve; a plain `require("persistence")` runs its `config` through lazy.nvim's require
 hook synchronously and fixes that. The require must come **after** the `:cd` — `current()` is
 built from `getcwd()` plus `git branch --show-current` run in the process's cwd
-(`persistence/init.lua:11-21`). Note the knock-on: a dashboard that has opened a folder *has*
-persistence loaded, so quitting now saves a session where a bare dashboard saved nothing.
+(`persistence/init.lua:11-21`).
 
 **An open snacks explorer re-roots itself on `:cd` — do not close and reopen it.**
 `picker.list.win:on("DirChanged", ...)` (`picker/source/explorer.lua:83-90`) calls
@@ -520,14 +544,12 @@ so it is registered globally with `*`. Measured across two `config.folder.enter(
 explorer throughout, root following the cwd. The only thing to guard is opening a *second* one,
 which the `Snacks.picker.get({ source = "explorer" })[1]` test in `ui.lua:287` already does.
 
-**Opening the explorer from the dashboard leaves a tabline above the splash.** `showtabline` goes
-0 → 2 because the `bufferline-dashboard` `BufEnter` autocmd (`ui.lua:308-315`) fires for the
-sidebar's buffer. Measured under a 200x50 pty, both from `<leader>e` and from the dashboard's
-`Open folder`, so it is pre-existing and not that feature's doing. The fix, if ever wanted, is
-not a filetype blacklist but keying that autocmd on "is any window still showing a
-`snacks_dashboard` buffer".
+**There is no start screen.** A `VimEnter` autocmd in `folder.lua` opens the explorer when Neovim starts
+blank, and leaves files, piped text and `+commands` alone. `nvim folder` is shown by Snacks' netrw
+replacement; the autocmd only changes directory. Neovim 0.13 has a directory view of its own
+(`plugin/dir.lua`), disabled in `init.lua` beside netrw. With no file open the tab bar has zero tabs.
 
-**A pty driver that blocks in `os.read` never delivers a keypress on schedule.** An idle dashboard
+**A pty driver that blocks in `os.read` never delivers a keypress on schedule.** An idle editor
 emits no output, so a `while: read()` loop sits inside the read past the send time and only writes
 the key when something else happens to redraw. Measured: `o` never took, `after cwd` was unchanged,
 and it looked exactly like an unbound key — while `maparg("o", ...).buffer` was `1` the whole time.
@@ -575,11 +597,8 @@ early-returns on `state.initialized` after merging only what can still be applie
 init-time options (`cli_path`, `debug`) look accepted and do nothing. `hackatime.lua` claims
 `vim.g.loaded_wakatime` in `init` so that file finishes immediately and our call is the only one.
 
-**vim-wakatime injects its own lualine component at runtime.** `maybe_attach_lualine_status_bar`
-calls `lualine.get_config()`, inserts at `lualine_x[1]` and re-runs `lualine.setup()`. It skips
-all of that when a component already carries `__wakatime_statusline = true` — which is why
-`ui.lua` declares one. Verified: the tag survives `get_config()`, and the total renders once.
-Two of them means the tag was dropped, so check the rendered bar, not the config.
+**vim-wakatime injects its own lualine component at runtime** unless `status_bar_enabled = false` is
+passed to `setup()`, as `hackatime.lua` does. The total is in `:WakaTimeToday`.
 
 **`wakatime-cli` on `PATH` disables the plugin's autoupdate.** `setup_cli` tries `cli_path` →
 `PATH` → `~/.wakatime/wakatime-cli` → Homebrew → self-download, and anything but the last turns
@@ -633,31 +652,30 @@ because their output fits the pipe buffer, so nothing blocks and no SIGPIPE is r
   `~/.local/share/nvim/mason/bin/stylua init.lua lua/` unless you installed it separately.
 - **Shell**: `install.sh` must stay `shellcheck -S style` clean. `shellcheck` is not installed
   by anything here; `brew install shellcheck` (~70MB) or run it in a container.
-- **Keymaps**: plugin keymaps live with their plugin spec (`keys = {}`); only
-  plugin-independent ones go in `lua/config/keymaps.lua`. Every mapping needs a `desc` —
-  which-key is the discovery mechanism and the JetBrains-muscle-memory replacement.
-- **User-facing text spells keys out**: "press Ctrl-S", "Space, g, c" — never `<C-s>` or
-  `<leader>gc`. Vim notation belongs in `desc` strings, where which-key renders the literal
+- **Commands and shortcuts**: every IDE command is a row in `lua/config/actions.lua`, named
+  "Category: Title", with optional `keys` (both systems), `linux` and `mac` shortcuts. Plugin specs
+  carry no `keys` for these; plugins load when the action requires them. A command that a terminal
+  may not be able to send needs no shortcut, since Search Everywhere (Space Space), `:Action` and the
+  mouse all reach it. `keymaps.lua` is for Vim-style motions. Run `tests/ide.lua` after any change,
+  and update the README tables.
+- **User-facing text spells keys out**: "press Ctrl-S" — never `<C-s>`. Vim notation belongs in `desc` strings, where which-key renders the literal
   keys beside it, and nowhere else: not in winbars, floats, prompts or hint lines. The owner
   came from JetBrains and does not read the notation; see "Spell keys out in prose" above for
-  the measurement that established this. Expand `<leader>` to "Space" the first time a
-  walkthrough uses it.
-- **Leader groups**: `f` find, `s` search, `c` code, `g` git (`gh` hunks, `go` github,
-  `gx` conflicts, `g?` the plain-English walkthrough), `x` diagnostics,
-  `u` UI toggles, `b` buffer, `S` session, `t` terminal, `m` multicursor, `r` refactor,
-  `p` preview (live server for HTML/Markdown/SVG/AsciiDoc).
+  the measurement that established this.
 - **Lockfile**: `lazy-lock.json` is committed. `install.sh` runs `:Lazy restore`, never
   `sync` — `sync` updates everything and rewrites the lockfile.
   **`restore` does not restore in a run that also installs something.** Measured on Fedora:
   with a plugin missing *and* others sitting at newer-than-pinned commits, one `+Lazy! restore`
   left the drifted ones alone and **rewrote `lazy-lock.json` to record the drift** — the
-  opposite of the job. Run it a second time and it checks the drifted plugins back out and
-  leaves the lockfile byte-identical. `install.sh` therefore restores twice and rejects any
-  lockfile change; after a manual `git pull`, do the same before committing. A lockfile change
-  you did not intend is this bug, not an upstream bump. The fresh-machine path also remains
-  safe: the second pass is a no-op against an already-correct checkout.
+  opposite of the job. A second restore then reads that rewritten file, so on its own it can
+  confirm the drift instead of fixing it. `install.sh` therefore puts the original lockfile back
+  before each of its two passes and rejects any change that is left. By hand, after a `git pull`:
+  `:Lazy restore`, `git restore lazy-lock.json`, `:Lazy restore` again. A lockfile change you did
+  not intend is this bug, not an upstream bump. Measured 2026-12-28 on 0.12.4 with the script's
+  plugin step alone, upgrading a2fff2f to 9d89b6c: the old script stopped at "refusing to record
+  plugin drift", the new one left the lockfile unchanged and all 46 plugins at their pins.
 - **`node_modules/` is gitignored.** It holds a platform-specific tree-sitter binary; it was
-  once committed (25MB, macOS-arm64) which broke portability. Fresh clones run `npm install`.
+  once committed (25MB, macOS-arm64) which broke portability. Fresh clones run `npm ci`.
 
 ## Verifying changes
 
@@ -666,6 +684,15 @@ Config loads cleanly (must print nothing):
 ```sh
 nvim --headless -c 'qa'
 ```
+
+Shortcuts are unique in every mode on both systems, and run configurations resolve (must print
+`ide: OK`):
+
+```sh
+nvim --headless -c 'luafile tests/ide.lua'
+```
+
+`NVIM_KEYMAP=mac` or `linux` starts either keymap on any machine.
 
 Functional check — do this rather than trusting that a plugin loaded:
 
@@ -718,7 +745,7 @@ script -q /dev/null nvim some.py -c 'lua
 ' >/dev/null 2>&1; cat /tmp/n.txt
 ```
 
-To read the tabline itself, `nvim_eval_statusline(_G.nvim_bufferline(), { use_tabline = true })`
+To read the tabline itself, `nvim_eval_statusline(_G.NvimTabs.render(), { use_tabline = true })`
 returns both the visible `.str` (escapes resolved) and its `.width` — that is how to prove a
 click label is present without a screenshot, and where a column lands.
 
@@ -756,16 +783,15 @@ require("config.git").commit()
 Pre-queuing the key with no delay does not work either — `confirm` is not up yet to consume it.
 And remember `confirm` answers to the **accelerator letter**, not a digit.
 
-**Auditing keymaps needs a buffer that would actually have them.** `<leader>g?` claims 13
+**Auditing keymaps needs a buffer that would actually have them.** The git cheat sheet names
 keys, and a cheat sheet that names a key which does not exist is worse than no cheat sheet — so
-assert them. But gitsigns sets `<leader>ghs`, `<leader>ghp`, `<leader>ghr`, `]h` and `[h`
-buffer-locally from `on_attach`, so a `maparg` sweep in a scratch buffer reports **5 missing**
-and looks like five broken mappings. Open a tracked file first and wait for the attach:
+assert them. But gitsigns sets `]h` and `[h` buffer-locally from `on_attach`, so a `maparg` sweep
+in a scratch buffer reports them missing and looks like broken mappings. Open a tracked file first and wait for the attach:
 
 ```sh
 nvim --headless init.lua -c 'lua
   vim.wait(8000, function() return vim.fn.maparg("]h", "n", false, true).buffer == 1 end, 200)
-  for _, k in ipairs({ "<leader>ghs", "]h", "[h" }) do
+  for _, k in ipairs({ "]h", "[h" }) do
     local m = vim.fn.maparg(k, "n", false, true)
     print(k .. " " .. tostring(type(m) == "table" and next(m) ~= nil))
   end' -c 'qa'
@@ -973,8 +999,6 @@ set difference against `require("config.parsers").parsers` — `total=27` is the
   (`dnf info python3-venv` finds nothing). Proven past `import venv`, which is the weak check:
   `python3 -m venv` created a venv, `pip` inside it worked, and it installed `ruff` from PyPI —
   the actual thing Mason does. The Fedora branch adding only `python3-pip` is correct.
-- **`git-delta` is Fedora's real package name** (0.19.1-3.fc44); plain `delta` does not exist
-  there. The dead `[[ "$DISTRO" == "fedora" ]] && delta_pkg="git-delta"` line is gone.
 - Note `python3` is **not** in the `fedora:latest` base image, so a bare
   `podman run fedora python3 ...` probe fails with "command not found" and looks like a broken
   interpreter rather than a missing package. Install `python3` first.
@@ -985,7 +1009,6 @@ Forced in a `fedora:latest` container with `detect_platform` printing `linux/fed
 | Asset | Result |
 | --- | --- |
 | `gh_2.96.0_linux_amd64.tar.gz` | `gh version 2.96.0` |
-| `lazygit_0.63.1_Linux_x86_64.tar.gz` | `version=0.63.1, os=linux, arch=amd64` |
 | `nvim-linux-x86_64.tar.gz` | `NVIM v0.12.4`, ELF 64-bit, runs Lua, `vim.list.unique` is a `function` |
 
 **The font step works, and is where the `pipefail` bug above was found.** `ensure_nerd_font`
@@ -1004,12 +1027,26 @@ if the leave-alone check were ever weakened. The installer never reads the key o
 file and does not need to: the key reaches Hackatime through vim-wakatime at runtime, not through
 `install.sh`. A fresh container has no such file, which is why full runs only ever show the skip.
 
+### Fresh installs and upgrades: measured 2026-12-28
+
+Debian 13 and Fedora 43 containers (x86_64, docker, Neovim 0.13.0), a normal user with `sudo`, the
+piped bootstrap path. Fresh installs and upgrades from `a2fff2f` all exited 0: 28/28 parsers, none
+outdated, 19/19 Mason packages, `tests/ide.lua`, `:` in a pty, and diagnostics from basedpyright and
+ts_ls. A curl shim supplied release tags and uv's GitHub installer, because the sandbox refused
+`api.github.com` and `releases.astral.sh`; the fresh runs resumed after stopping at uv.
+
+- **A rewritten lockfile blocked the upgrade**, which then carried on with the old config. Lazy
+  rewrites `lazy-lock.json`, and `npm install` writes the folder name into `package-lock.json`.
+  `update_repo()` stashes those two and pulls again; the installer uses `npm ci`, which never writes.
+- **A failed `github_latest_tag` exited silently**: `set -e` fired on the assignment, before the
+  caller's message. It now returns an empty tag, which every caller handles.
+
 ### Still unverified
 
 - **macOS/arm64, from this box.** `install_gh_from_release`'s `macOS` + `.zip` mapping and the
   whole Homebrew branch are still only HEAD-checks and reading. That is the macOS box's job.
   The `brew install --cask font-jetbrains-mono-nerd-font` font branch is likewise unrun.
-- **Anything behind `gh auth login`.** Both runs warn that gh is unauthenticated, so octo and
+- **Anything behind `gh auth login`.** Both runs warn that gh is unauthenticated, so the GitHub actions and
   `<leader>go` are installed but never driven against GitHub.
 
 ### Re-running this verification
@@ -1044,7 +1081,6 @@ podman run --rm -v /tmp/m:/mnt:Z docker.io/library/fedora:latest bash -c '
   INSTALLED=(); MISSING=(); SKIPPED=(); WARNINGS=()
   detect_platform && echo "platform: $OS/$DISTRO/$ARCH"
   install_gh_from_release      && "$HOME/.local/bin/gh" --version
-  install_lazygit_from_release && "$HOME/.local/bin/lazygit" --version
   install_neovim_from_tarball  && /usr/local/bin/nvim --version | head -3'
 ```
 
@@ -1145,7 +1181,10 @@ accumulated *handlers* are nearly free: 1/3/5 starts gave 134.7/138.4/143.3µs a
 ~2µs each, not the ~16µs each they would cost if they multiplied. They early-return, because
 `send_scroll` sets `cursor_line` and copies 2..N find it already equal.
 
-## Handoff: the dashboard's "Open folder"
+## Handoff: "Open folder"
+
+The dashboard this was built for was removed on 2026-12-28; the action is **File: Open folder**. Rows
+below that name the dashboard describe the old entry.
 
 Added 2026-07-30. `lua/config/folder.lua` plus one entry in `snacks.lua`'s `preset.keys` (`o`).
 Asks the desktop for a directory, `:cd`s the whole editor into it, then restores that folder's
@@ -1195,7 +1234,7 @@ guidance: this file contains the migrated content and must be added with it.
 | Bootstrap could pull and execute an unrelated Neovim repository | Fixed: bootstrap verifies a normalized `origin` against `NVIM_CONFIG_REPO`, supports Git worktrees, and installs Git before verification on a full run |
 | Declining replacement still synchronized the rejected configuration | Fixed: refusal terminates before any Neovim command runs |
 | Lazy, parser and Mason failures were reported as success | Fixed: subprocess status and exactly one result marker are required; requested parser and Mason sets are compared explicitly |
-| One Lazy restore could preserve drift and rewrite the lockfile | Fixed: restore runs twice and the lockfile checksum must remain unchanged |
+| One Lazy restore could preserve drift and rewrite the lockfile | Fixed: restore runs twice, each time from the original lockfile, which must end up unchanged |
 | Upstream Neovim replacement deleted the old install first | Fixed: extraction and version validation happen in `/opt/nvim.new.$$`; activation keeps `/opt/nvim.old.$$` until the new binary and symlink are in place |
 | RHEL was treated as Fedora without enabling EPEL | Partially fixed: `rhel` is a separate branch and Rocky 9 resolved `ripgrep`/`fd-find` after CRB + EPEL; the rerun issue below remains |
 | Python interpreter settings leaked across LSP workspaces and were never cleared | Fixed: detection accepts a buffer/root, updates one client, and removes stale `python.pythonPath` values |
@@ -1247,11 +1286,11 @@ choice. The mode is process-local and is never persisted.
 `lua/config/icons.lua` is the source of truth. It owns the current mode, keeps
 `vim.g.have_nerd_font` synchronized for consumers that still inspect it, and emits the
 `User IconsChanged` event only when the value changes. User controls are `:Icons`,
-`:Icons nerd`, `:Icons plain`, `Space, u, i`, and `i` on the dashboard. UI code should read
+`:Icons nerd`, `:Icons plain`, and **View: Toggle icons**. UI code should read
 `config.icons.enabled()` or `config.icons.get(nerd, plain)` at render time rather than cache the
 startup value.
 
-The mode currently covers lualine, bufferline, Blink completion kinds, the Snacks dashboard and
+The mode currently covers lualine, the tab bar, dialogs, Blink completion kinds and
 all Snacks picker icon groups. Active pickers are updated and refreshed in place. Plain picker
 mode is not just `icons.files.enabled = false`: Snacks also carries private-use glyphs in its
 prompt, Git, diagnostics, LSP, keymap, undo and kind tables. `snacks.lua` captures the fully
@@ -1268,22 +1307,11 @@ Two plugin constraints are deliberate:
   mode delegates to `which-key.view.format`, while plain mode spells special keys as `Ctrl-S`,
   `Enter`, `Escape`, and so on. Vim notation is still not user-facing prose.
 
-Dashboard toggling has an easy stacking bug. `Snacks.dashboard.update()` already rerenders every
-open dashboard. Calling `Snacks.dashboard()` afterwards opens a new floating dashboard over the
-startup dashboard. Dashboard actions receive their dashboard instance; Snacks closes a floating
-dashboard before invoking the action and leaves `dashboard.win == nil`, while the startup
-dashboard retains its window. `toggle_dashboard_icons()` uses that distinction: update the startup
-dashboard in place, but reopen exactly once when a floating dashboard was closed. The
-dashboard-local `Space, u, i` mapping passes no action instance and updates its current dashboard
-in place.
-
 ### Measured
 
 | Claim | How it was established |
 | --- | --- |
 | Startup defaults and overrides | Clean local and SSH headless starts; SSH plus `NVIM_ICONS=nerd` resolved to Nerd mode |
-| Startup dashboard does not stack | 200x50 PTY, two `i` toggles: same buffer after each and exactly one `snacks_dashboard` buffer throughout |
-| Floating dashboard still works | Manual floating dashboard action closed its old buffer and reopened exactly one dashboard |
 | Diagnostics picker is plain-safe | Real buffer diagnostic plus active `diagnostics_buffer` picker: prompt/icon config and rendered lines/extmarks contained zero PUA glyphs |
 | Active picker round trip | The same diagnostics picker and the same explorer changed plain → Nerd (PUA present) → plain (zero PUA) without reopening |
 | Which-key is plain-safe | Actual popup under a sized PTY rendered with zero PUA glyphs |
@@ -1292,8 +1320,7 @@ in place.
 
 PUA checks must scan U+E000–F8FF, U+F0000–FFFFD and U+100000–10FFFD by codepoint. Scan extmark
 virtual text as well as buffer lines: pickers and popups do not necessarily store every visible
-glyph in ordinary lines. Use a real, explicitly sized PTY for dashboard and which-key behavior;
-headless startup never opens the dashboard and which-key completes its normal initialization on
+glyph in ordinary lines. Use a real, explicitly sized PTY for which-key behavior: it completes its normal initialization on
 `VimEnter`. No screenshot was taken, so visual polish beyond alignment and glyph safety remains
 unverified.
 
@@ -1328,6 +1355,93 @@ Measured with isolated Neovim data rather than the already-installed parser set:
 
 Still unverified: rerun the full bootstrap on the affected 2 GB VPS and confirm the machine remains
 responsive. No connection details for that host were available in this workspace.
+
+## Handoff: the IDE rewrite
+
+Measured 2026-12 in a Debian container with Neovim 0.12.4 under a Python-driven pty. Debug adapters
+were installed from PyPI and GitHub, because the Mason registry was unreachable there.
+
+| Claim | How it was established |
+| --- | --- |
+| Run | Shift+F10 ran `app.py` with the project's `.venv`; running again replaced the task; templates listed "Current file", `uv run serve` and npm scripts |
+| Debug Python and TypeScript | breakpoint hit, stepped, inline values shown, session ended |
+| Tests | pytest nearest and file, Vitest nearest and file; Debug nearest stopped at a breakpoint in both |
+| Editing, navigation, git, mouse | each shortcut or click driven and its effect on the buffer or window asserted |
+| Mac keymap | `NVIM_KEYMAP=mac`: Ctrl+R ran a file, Option+Shift+A opened the palette. The rest is only covered by `tests/ide.lua` |
+| Parsers | 28/28 wanted |
+| Startup | headless medians of 8: 24.9 → 26.8 ms bare, 111 → 118 ms with a Python file |
+
+Languages on demand, measured against a pinned copy of the Mason registry from GitHub:
+
+| Claim | How it was established |
+| --- | --- |
+| Install | "Install language support" in a C file installed clangd and codelldb, and clangd attached without a restart. In a Go file it installed delve and the parser; gopls was installed separately through Mason, because the probe quit mid-build |
+| Next session | clangd and gopls attached by themselves |
+| Run and debug | C and Go files ran, and stopped at a breakpoint |
+| Format on save | gopls reformatted a Go file; Python and plain text unchanged from before |
+| Offer | a Rust file with nothing installed showed the message once |
+| No registry | reports that the list could not be downloaded, installs nothing |
+
+Git flow and plugin updates, measured in scratch repositories with a local bare remote, on 0.12.4 and
+again on 0.13.0. Buttons were driven with emulated mouse clicks:
+
+| Claim | How it was established |
+| --- | --- |
+| Commit | stage, unstage, stage all, commit, commit and push, amend and undo changed `git log`/`git status` as named; a failing hook kept the message |
+| Discard | cancelled, tracked, deleted and new files each checked |
+| Push and pull | fast-forward with uncommitted work; rejected push, then merge, then push; first push of a new branch asks and names it |
+| Conflicts | merge, rebase, give up, and deleted-on-one-side all finished or restored |
+| Branches | create, switch with changes in the way, merge, rebase |
+| Other | run, tests, debug nearest, snippets, completion and every shortcut re-checked after the updates |
+| Startup | headless medians of 9: 27.8 ms bare, 107 ms with a Python file |
+
+### Choices reviewed 2026-12-27
+
+- **lazy.nvim, not vim.pack.** 6 plugins load at start and loading the rest costs another 105-145 ms.
+  vim.pack has no lazy loading by event, command or filetype, no dependencies and no build steps, so
+  all of that would be hand-written here. lazy.nvim still gets commits. Revisit if vim.pack gains them.
+- **LuaSnip removed.** Neovim expands snippets itself and blink.cmp reads friendly-snippets directly.
+- **blink.cmp stays on v1 tags.** Its main branch has breaking changes and no tagged release yet.
+- **which-key, persistence and todo-comments kept.** Little or no recent upstream activity, but they
+  work on 0.13 and nothing better maintained was found. bufferline (last commit January 2025) was
+  replaced by `tabs.lua` on 2026-12-28.
+
+### The look, measured 2026-12-28
+
+On 0.12.4 and 0.13.0 unless noted, from pty runs and screenshots drawn by xterm.js with a Nerd Font.
+
+| Claim | How it was established |
+| --- | --- |
+| Tab bar | click, middle-click close, next and previous with wrap, pin, cancelled close of a modified file, 30 files overflowing, tab pages |
+| Dialogs | Enter, Tab, Escape, the letter, Ctrl+C, a click, and a question longer than the screen |
+| Command line | search, replace, `:ls`, an error and `:q` with unsaved changes; none stopped at "Press ENTER" |
+| Buttons | project, run, chooser, tool windows, Stage all, Amend (0.12.4) |
+| Schemes | catppuccin, gruvbox-material, tokyonight and jetbrains-dark, one after the other (0.12.4) |
+| Animations | off with `SSH_CONNECTION` set, on again with the action (0.12.4) |
+| Startup | headless medians of 9: 31.0 ms bare, 111 ms with a Python file |
+
+### The simpler interface, measured 2026-12-28
+
+On 0.12.4 and 0.13.0 in scratch repositories, with emulated keys and clicks. This replaces the
+staging, Stage all and status bar tool buttons in the tables above.
+
+| Claim | How it was established |
+| --- | --- |
+| Commit window | ticked files only, new, renamed, deleted and `[id]` names, amend, amend in a clean repository, push, discard, a merge; Amend is off again after closing |
+| Terminal | Ctrl+` and Ctrl+Space open and hide it from a file, while typing (Ctrl+` only) and from the explorer |
+| Files | new in a new folder, rename, copy, delete (no trash command here, so deleted for good), refusal to overwrite, button and right click |
+| Find action | ten commands before typing, all of them after |
+| Pointer | shape for each part of the screen, bytes sent and reset on exit, CSS and iTerm2 names; `dw`, `fm`, `cw`, which-key and a dialog unaffected by movement. Not seen in a real terminal |
+
+### Still unverified
+
+- The GitHub actions, which need a signed-in `gh`.
+- Any on-demand language other than C and Go.
+- Mason installing `debugpy` and `js-debug-adapter`, and a full `install.sh` run with them.
+- Shortcuts on a real Mac, or in any real terminal rather than emulated key codes.
+- Jest, and Chrome debugging.
+- How the transparent background, the rounded caps and the gliding cursor look in a real terminal.
+- The palette's hex values, which were written from memory and not compared with JetBrains.
 
 ## Style of work expected here
 
