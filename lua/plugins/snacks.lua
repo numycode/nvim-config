@@ -113,6 +113,8 @@ return {
           -- instead of opening as a floating picker.
           explorer = {
             layout = { preset = "sidebar", preview = false },
+            hidden = true,
+            ignored = true,
             on_show = function(picker) require("config.files").add_bar(picker) end,
             auto_close = false,
             jump = { close = false },
