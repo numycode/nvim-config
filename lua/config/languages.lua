@@ -116,7 +116,7 @@ local function on_filetype(event)
       vim.notify(
         ('Support for %s is available.\nPress Space twice and run "Install language support".'):format(filetype),
         vim.log.levels.INFO,
-        { title = "Languages" }
+        { title = "Languages", timeout = false }
       )
     end
   end)

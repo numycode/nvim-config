@@ -384,6 +384,7 @@ M.list = {
   { "Window: Terminal in this folder", call("config.files", "terminal_here") },
   { "Window: Hide tool windows", hide_tool_windows, linux = "<C-S-F12>", mac = "<M-S-F12>", mode = everywhere },
   { "Window: Notifications", function() Snacks.notifier.show_history() end },
+  { "Window: Dismiss Notification", function() Snacks.notifier.hide() end },
   { "Window: Quickfix list", cmd("Trouble qflist toggle") },
   { "Window: Split right", cmd("vsplit") },
   { "Window: Split down", cmd("split") },
@@ -585,6 +586,17 @@ end
 function M.search_everywhere()
   Snacks.picker.pick({
     title = "Search everywhere",
+    confirm = function(picker, item, action)
+      if not item then
+        return
+      end
+      if item.file or item.buf then
+        Snacks.picker.actions.jump(picker, item, action)
+      else
+        picker:close()
+        vim.schedule(function() M.run(item.name) end)
+      end
+    end,
     multi = { "buffers", "recent", "files", source(nil, true) },
     matcher = { cwd_bonus = true, frecency = true, sort_empty = true },
     transform = function(item, ctx)
